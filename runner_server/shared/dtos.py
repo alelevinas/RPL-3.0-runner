@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from shared.enums import TestsExecutionResultStatus
 
 class SingleUnitTestRunReportDTO(BaseModel):
@@ -26,4 +26,4 @@ class TestsExecutionLogDTO(BaseModel):
 class ErrorResponseDTO(BaseModel):
     detail: str
     error_code: Optional[str] = None
-    timestamp: datetime = datetime.now()
+    timestamp: datetime = Field(default_factory=datetime.now)  # per response, not once at import
