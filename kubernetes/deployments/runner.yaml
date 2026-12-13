@@ -9,6 +9,8 @@ spec:
       tier: backend
       track: stable
   replicas: 1
+  strategy:
+    type: Recreate #rolling updates are too resource intensive for such a big image. We were randomly getting "out of ephemeral storage" errors
   template:
     metadata:
       labels:
@@ -27,7 +29,7 @@ spec:
       - name: runner
         image: ghcr.io/rpl-3-0/rpl-3.0-runner:latest
         ports:
-          - name: http
+          - name: http-runner
             containerPort: 8000
         resources:
           requests:
@@ -35,13 +37,27 @@ spec:
             memory: 200Mi
           limits:
             cpu: 300m
-            memory: 400Mi
-        readinessProbe:
-          initialDelaySeconds: 60
-          periodSeconds: 60
+            memory: 800Mi  # controlled increases on the limits do not affect our costs
+        startupProbe: # by using independent probes we should be able to handle eviction behavior better than before
           httpGet:
             path: /health
             port: 8000
+          failureThreshold: 30
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          failureThreshold: 3
+          periodSeconds: 30
+          timeoutSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          failureThreshold: 3
+          periodSeconds: 30
+          timeoutSeconds: 5
       - name: worker
         image: ghcr.io/rpl-3-0/rpl-3.0-worker:latest
         env:
@@ -57,7 +73,7 @@ spec:
               name: runner-api-key
               key: runner-api-key
         ports:
-          - name: http
+          - name: http-worker
             containerPort: 8088
         resources:
           requests:

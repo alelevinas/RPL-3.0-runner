@@ -1,15 +1,21 @@
 FROM ubuntu:noble
 
-RUN apt-get update     && \
+RUN apt-get update && \
     apt-get upgrade -y && \
-    apt-get install -y gcc gcc-multilib g++ clang      	\
-    make valgrind time python3 	\
-    python3-dev libgtest-dev       \
-    python3-pip python3-venv git curl wget \
-    cppcheck pylint
+    apt-get install -y --no-install-recommends \
+    gcc gcc-multilib g++ clang make valgrind time \
+    python3 python3-dev libgtest-dev \
+    python3-pip python3-venv git curl wget ca-certificates \
+    cppcheck pylint && \
+    rm -rf /var/lib/apt/lists/*
 
-RUN pip3 install --break-system-packages timeout-decorator flask gunicorn pulp && \
-    pip3 install --break-system-packages --ignore-installed pydantic
+# typing_extensions first: Ubuntu's copy (pulled in by pylint) can't be uninstalled by pip, and
+# pulp now depends on pydantic, which needs a newer one.
+# pandas: available to student code (added upstream in reinvent-fiuba/RPL-3.0-runner#7). Kept on 2.x,
+# which is what production gets on Python 3.10; pandas 3 changes copy and string semantics.
+RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed typing_extensions && \
+    pip3 install --no-cache-dir --break-system-packages timeout-decorator flask gunicorn pulp "pandas<3" && \
+    pip3 install --no-cache-dir --break-system-packages --ignore-installed pydantic
 
 # Install go
 RUN wget -q https://go.dev/dl/go1.22.5.linux-amd64.tar.gz && \
@@ -24,26 +30,25 @@ ENV PATH $GOPATH/bin:$GOROOT/bin:$PATH
 
 RUN go version
 
-# Create usser for main process without root privileges
-RUN groupadd -g 2500 runner
-RUN useradd -m -u 98989 -g runner -s /bin/bash runner
+# Create user for main process without root privileges
+RUN groupadd -g 2500 runner && \
+    useradd -m -u 98989 -g runner -s /bin/bash runner
 
 # Add runner
 ADD libs/ /runner-libs/
 
 # Copy libcriterion files
-RUN tar -zxvf /runner-libs/c/criterion_rpl_v2.tar.gz -C /runner-libs/c/
-RUN cp -r /runner-libs/c/. /usr
-RUN cp -r /runner-libs/python/. /usr
+RUN tar -zxvf /runner-libs/c/criterion_rpl_v2.tar.gz -C /runner-libs/c/ && \
+    cp -r /runner-libs/c/. /usr && \
+    cp -r /runner-libs/python/. /usr && \
+    rm -rf /runner-libs/
 
 COPY ["go.mod", "go.sum", "/"]
 
 # Cache testify dependency
-RUN go get github.com/stretchr/testify@v1.7.0
-
-# Cache testify build
-RUN go install github.com/stretchr/testify
-
+RUN go get github.com/stretchr/testify@v1.7.0 && \
+    go install github.com/stretchr/testify && \
+    go clean -cache -modcache
 
 # Install Rust for root and make it available to the runner user
 USER runner
@@ -69,8 +74,8 @@ COPY ["runners/*.py", "parsers/*.py", "*.py", "/"]
 COPY ["makefiles/*_Makefile", "/"]
 COPY shared/ /shared/
 
-RUN chown -R runner:runner /home/runner
-RUN chown -R runner:runner /go
+RUN chown -R runner:runner /home/runner && \
+    chown -R runner:runner /go
 
 ENV PYTHONUNBUFFERED=TRUE
 USER runner
