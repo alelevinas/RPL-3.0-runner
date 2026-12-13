@@ -17,11 +17,15 @@ RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed typin
     pip3 install --no-cache-dir --break-system-packages timeout-decorator flask gunicorn pulp "pandas<3" && \
     pip3 install --no-cache-dir --break-system-packages --ignore-installed pydantic
 
-# Install go
-RUN wget -q https://go.dev/dl/go1.22.5.linux-amd64.tar.gz && \
-    tar -xf go1.22.5.linux-amd64.tar.gz && \
+# Install go. Only the two newest Go releases get security fixes: bump this when a new one ships
+# (version and checksum from https://go.dev/dl/?mode=json).
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+RUN wget -q https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz && \
+    echo "${GO_SHA256}  go${GO_VERSION}.linux-amd64.tar.gz" | sha256sum -c - && \
+    tar -xf go${GO_VERSION}.linux-amd64.tar.gz && \
     mv go /usr/lib && \
-    rm go1.22.5.linux-amd64.tar.gz
+    rm go${GO_VERSION}.linux-amd64.tar.gz
 
 ENV GOROOT /usr/lib/go
 ENV GOCACHE /go/cache
