@@ -69,7 +69,7 @@ def _patch_python_generate(monkeypatch, test_type):
     """
     Override PythonRunner.generate_files to write a test-compatible Makefile
     and copy the required Python lib files, using the local Python interpreter
-    instead of Docker's hardcoded /usr/bin/python3.10.
+    instead of the image's /usr/bin/python3.
     """
     interp = sys.executable
 

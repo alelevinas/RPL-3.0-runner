@@ -1,6 +1,7 @@
 import os
 import logging
 from celery import Celery
+from celery.signals import worker_process_init, worker_process_shutdown
 import receiver
 from prewarmer import Prewarmer
 
@@ -9,12 +10,27 @@ QUEUE_ACTIVITIES_NAME = os.environ.get("QUEUE_ACTIVITIES_NAME", "hello")
 
 app = Celery("rpl_runner", broker=QUEUE_URL, backend="rpc://")
 
-# Initialize Prewarmer
-prewarmer = Prewarmer()
-try:
-    prewarmer.prewarm()
-except Exception as e:
-    logging.error(f"Initial prewarm failed: {e}")
+# One pool per worker process. Celery forks its pool processes after this module is imported, so a
+# pool created here would be copied into every process, and two processes could hand out the same
+# container at once. Each process builds and cleans up its own instead.
+prewarmer = None
+
+
+@worker_process_init.connect
+def init_prewarmer(**_kwargs):
+    global prewarmer
+    try:
+        prewarmer = Prewarmer()
+        prewarmer.prewarm()
+    except Exception as e:
+        logging.error(f"Initial prewarm failed: {e}")
+
+
+@worker_process_shutdown.connect
+def cleanup_prewarmer(**_kwargs):
+    if prewarmer is not None:
+        prewarmer.cleanup()
+
 
 @app.task(
     name="process_submission",
@@ -35,23 +51,18 @@ def process_submission(self, decoded_message):
         except Exception as e:
             logging.warning(f"Failed to update status to PROCESSING for {subm}: {e}")
 
-        runner_url = prewarmer.get_container_url(lang)
+        runner_url = prewarmer.get_container_url(lang) if prewarmer else None
         if runner_url:
             logging.info(f"Using pre-warmed container at {runner_url} for {lang}")
-            receiver.ejecutar(subm, lang, runner_url=runner_url)
-            
-            # Extract container ID from URL to stop/remove it
-            container_id = runner_url.split("//")[1].split(":")[0]
             try:
-                container = prewarmer.client.containers.get(container_id)
-                container.stop()
-                container.remove()
-            except Exception as e:
-                logging.warning(f"Failed to cleanup container {container_id}: {e}")
+                receiver.ejecutar(subm, lang, runner_url=runner_url)
+            finally:
+                # Single use: always remove it, also when the run fails (it used to be left running).
+                prewarmer.release(runner_url)
         else:
             logging.warning(f"No pre-warmed container for {lang}, falling back to standard execution")
             receiver.ejecutar(subm, lang)
-            
+
     except Exception as e:
         logging.error(f"Error in process_submission: {e}")
         raise e
