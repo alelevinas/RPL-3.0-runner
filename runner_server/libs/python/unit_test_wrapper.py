@@ -2,7 +2,37 @@ import json
 import os
 import unittest
 
-import unit_test  # module implemented by the teacher with the activitie's unit tests
+
+def _restore_removed_unittest_aliases():
+    """Python 3.12 removed TestCase's deprecated aliases (assertEquals, failUnless, ...).
+    Hundreds of teachers' test suites still use them, so put them back before importing those tests."""
+    aliases = {
+        "assertEquals": "assertEqual", "failUnlessEqual": "assertEqual",
+        "assertNotEquals": "assertNotEqual", "failIfEqual": "assertNotEqual",
+        "assertAlmostEquals": "assertAlmostEqual", "failUnlessAlmostEqual": "assertAlmostEqual",
+        "assertNotAlmostEquals": "assertNotAlmostEqual", "failIfAlmostEqual": "assertNotAlmostEqual",
+        "assert_": "assertTrue", "failUnless": "assertTrue", "failIf": "assertFalse",
+        "failUnlessRaises": "assertRaises", "assertRaisesRegexp": "assertRaisesRegex",
+        "assertRegexpMatches": "assertRegex", "assertNotRegexpMatches": "assertNotRegex",
+    }
+    for old_name, new_name in aliases.items():
+        if not hasattr(unittest.TestCase, old_name):
+            setattr(unittest.TestCase, old_name, getattr(unittest.TestCase, new_name))
+
+    if not hasattr(unittest.TestCase, "assertDictContainsSubset"):
+        def assertDictContainsSubset(self, subset, dictionary, msg=None):
+            missing = [k for k in subset if k not in dictionary]
+            mismatched = [k for k in subset if k in dictionary and subset[k] != dictionary[k]]
+            if missing or mismatched:
+                detail = ", ".join([f"missing: {k!r}" for k in missing] +
+                                   [f"{k!r}: expected {subset[k]!r}, got {dictionary[k]!r}" for k in mismatched])
+                self.fail(self._formatMessage(msg, detail))
+        unittest.TestCase.assertDictContainsSubset = assertDictContainsSubset
+
+
+_restore_removed_unittest_aliases()
+
+import unit_test  # noqa: E402  module implemented by the teacher with the activitie's unit tests
 
 
 # We implement our own TestResult class so that we can then present UnitTest results however we want

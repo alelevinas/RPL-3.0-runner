@@ -11,10 +11,12 @@ RUN apt-get update && \
 
 # typing_extensions first: Ubuntu's copy (pulled in by pylint) can't be uninstalled by pip, and
 # pulp now depends on pydantic, which needs a newer one.
+# pulp is pinned to production's 3.3.2: it bundles the CBC solver that students' problem.solve()
+# uses by default; pulp 4 no longer does, so those exercises failed with "No solver available".
 # pandas: available to student code (added upstream in reinvent-fiuba/RPL-3.0-runner#7). Kept on 2.x,
 # which is what production gets on Python 3.10; pandas 3 changes copy and string semantics.
 RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed typing_extensions && \
-    pip3 install --no-cache-dir --break-system-packages timeout-decorator flask gunicorn pulp "pandas<3" && \
+    pip3 install --no-cache-dir --break-system-packages timeout-decorator flask gunicorn "pulp==3.3.2" "pandas<3" && \
     pip3 install --no-cache-dir --break-system-packages --ignore-installed pydantic
 
 # Install go. Only the two newest Go releases get security fixes: bump this when a new one ships
