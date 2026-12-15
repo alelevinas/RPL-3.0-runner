@@ -65,8 +65,15 @@ spec:
           value: "amqp://guest:guest@queue:5672"
         - name: URL_RPL_BACKEND
           value: "http://rpl-activities-api"
-        - name: QUEUE_ACTIVITIES_NAME
-          value: hello
+        # The worker cannot start its own runner containers here (no Docker socket on GKE), so it
+        # skips that and sends every submission to the runner container in this pod.
+        - name: URL_RUNNER
+          value: "http://localhost:8000"
+        - name: RUNNER_POOL_SIZE
+          value: "0"
+        # One submission at a time: the runner container above is capped at 0.3 CPU.
+        - name: WORKER_CONCURRENCY
+          value: "1"
         - name: API_KEY
           valueFrom:
             secretKeyRef:

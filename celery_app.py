@@ -9,6 +9,9 @@ QUEUE_URL = os.environ.get("QUEUE_URL", "amqp://guest:guest@localhost:5672")
 QUEUE_ACTIVITIES_NAME = os.environ.get("QUEUE_ACTIVITIES_NAME", "hello")
 
 app = Celery("rpl_runner", broker=QUEUE_URL, backend="rpc://")
+# How many submissions this worker grades at once. 1 by default, like the worker it replaces: on GKE
+# they all share the one runner container in the pod, which is capped at 0.3 CPU.
+app.conf.worker_concurrency = int(os.environ.get("WORKER_CONCURRENCY", "1"))
 
 # One pool per worker process. Celery forks its pool processes after this module is imported, so a
 # pool created here would be copied into every process, and two processes could hand out the same
@@ -19,6 +22,10 @@ prewarmer = None
 @worker_process_init.connect
 def init_prewarmer(**_kwargs):
     global prewarmer
+    if int(os.environ.get("RUNNER_POOL_SIZE", "2")) == 0:
+        # No Docker to start containers from (GKE): every submission goes to URL_RUNNER.
+        logging.info("RUNNER_POOL_SIZE is 0: not pre-warming runner containers, using URL_RUNNER")
+        return
     try:
         prewarmer = Prewarmer()
         prewarmer.prewarm()

@@ -90,3 +90,34 @@ class TestProcessSubmissionCleanup(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWorkerSettings(unittest.TestCase):
+    def test_concurrency_defaults_to_one_and_follows_the_environment(self):
+        import importlib
+        import os
+        import celery_app
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WORKER_CONCURRENCY", None)
+            self.assertEqual(importlib.reload(celery_app).app.conf.worker_concurrency, 1)
+        with patch.dict(os.environ, {"WORKER_CONCURRENCY": "3"}):
+            self.assertEqual(importlib.reload(celery_app).app.conf.worker_concurrency, 3)
+        importlib.reload(celery_app)
+
+    def test_dockerfile_does_not_hardcode_concurrency(self):
+        import os
+        dockerfile = os.path.join(os.path.dirname(__file__), "..", "Dockerfile")
+        with open(dockerfile) as f:
+            self.assertNotIn('"-c"', f.read())
+
+    def test_pool_size_zero_skips_docker(self):
+        import os
+        import celery_app
+
+        with patch.dict(os.environ, {"RUNNER_POOL_SIZE": "0"}), \
+             patch.object(celery_app, "Prewarmer") as prewarmer_class, \
+             patch.object(celery_app, "prewarmer", None):
+            celery_app.init_prewarmer()
+            prewarmer_class.assert_not_called()
+            self.assertIsNone(celery_app.prewarmer)
