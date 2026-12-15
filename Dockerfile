@@ -10,4 +10,5 @@ RUN pip3 install --no-cache-dir -r requirements.txt
 
 COPY . ./
 
-ENTRYPOINT ["celery", "-A", "celery_app", "worker", "--loglevel=info", "-c", "4"]
+# Concurrency comes from WORKER_CONCURRENCY (celery_app.py), not a -c flag, so it can be set per deployment.
+ENTRYPOINT ["celery", "-A", "celery_app", "worker", "--loglevel=info"]
