@@ -154,6 +154,12 @@ class TestUpdateSubmissionStatus:
         with pytest.raises(Exception, match="Error al actualizar"):
             _update_status(1, "PROCESSING")
 
+    @patch("receiver.requests.put")
+    def test_conflict_means_already_graded(self, mock_put):
+        mock_put.return_value = MagicMock(status_code=409, json=lambda: {"detail": "already graded"})
+        with pytest.raises(receiver.AlreadyGraded):
+            _update_status(1, "PROCESSING")
+
 
 # ---------------------------------------------------------------------------
 # __post_exec_log (mocked HTTP)
@@ -171,6 +177,12 @@ class TestPostExecLog:
         mock_post.return_value = MagicMock(status_code=500, json=lambda: {"error": "fail"})
         with pytest.raises(Exception, match="Error al postear"):
             _post_exec_log(1, {"result": "OK"})
+
+    @patch("receiver.requests.post")
+    def test_conflict_keeps_the_first_result_without_failing(self, mock_post):
+        # A failure here would make Celery retry and grade the submission yet again.
+        mock_post.return_value = MagicMock(status_code=409, json=lambda: {"detail": "already graded"})
+        _post_exec_log(1, {"result": "OK"})
 
 
 # ---------------------------------------------------------------------------
@@ -261,3 +273,43 @@ class TestEjecutar:
     def test_returns_early_on_missing_submission(self, mock_get):
         mock_get.return_value = MagicMock(status_code=404, json=lambda: {})
         receiver.ejecutar(999, "c_std11")
+
+
+class TestRedeliveredJobs:
+    """RabbitMQ re-delivers a job whose worker died before acknowledging it, and the API's sweep
+    re-sends lost ones, so the same submission can arrive more than once."""
+
+    @patch("receiver.requests.post")
+    @patch("receiver.requests.put")
+    @patch("receiver.requests.get")
+    def test_an_already_graded_submission_is_not_run_again(self, mock_get, mock_put, mock_post):
+        mock_get.return_value = MagicMock(status_code=200, json=lambda: {"status": "SUCCESS"})
+        receiver.ejecutar(1, "c_std11")
+        assert mock_get.call_count == 1  # metadata only, no files
+        mock_put.assert_not_called()
+        mock_post.assert_not_called()
+
+    @patch("receiver.requests.post")
+    @patch("receiver.requests.put")
+    @patch("receiver.requests.get")
+    def test_a_submission_graded_meanwhile_is_not_run(self, mock_get, mock_put, mock_post):
+        tar_buf = io.BytesIO()
+        with tarfile.open(fileobj=tar_buf, mode="w:gz"):
+            pass
+        metadata = {
+            "submission_rplfile_id": 10,
+            "activity_unit_tests_content": "",
+            "activity_io_tests_input": None,
+            "is_io_tested": False,
+            "status": "PROCESSING",
+        }
+
+        def get_side_effect(url, **kwargs):
+            if "RPLFile" in url:
+                return MagicMock(status_code=200, content=tar_buf.getvalue())
+            return MagicMock(status_code=200, json=lambda: metadata)
+
+        mock_get.side_effect = get_side_effect
+        mock_put.return_value = MagicMock(status_code=409, json=lambda: {"detail": "already graded"})
+        receiver.ejecutar(1, "c_std11")
+        mock_post.assert_not_called()

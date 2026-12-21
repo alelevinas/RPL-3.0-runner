@@ -105,6 +105,15 @@ class TestWorkerSettings(unittest.TestCase):
             self.assertEqual(importlib.reload(celery_app).app.conf.worker_concurrency, 3)
         importlib.reload(celery_app)
 
+    def test_jobs_are_acknowledged_only_after_grading(self):
+        # A job acknowledged on receipt is lost when a preemptible node is reclaimed mid-grading.
+        import celery_app
+
+        conf = celery_app.app.conf
+        self.assertTrue(conf.task_acks_late)
+        self.assertTrue(conf.task_reject_on_worker_lost)
+        self.assertEqual(conf.worker_prefetch_multiplier, 1)
+
     def test_dockerfile_does_not_hardcode_concurrency(self):
         import os
         dockerfile = os.path.join(os.path.dirname(__file__), "..", "Dockerfile")

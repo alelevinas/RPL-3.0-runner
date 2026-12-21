@@ -13,6 +13,15 @@ app = Celery("rpl_runner", broker=QUEUE_URL, backend="rpc://")
 # they all share the one runner container in the pod, which is capped at 0.3 CPU.
 app.conf.worker_concurrency = int(os.environ.get("WORKER_CONCURRENCY", "1"))
 
+# Acknowledge a submission only once it's graded. By default Celery acknowledges on receipt, so when
+# a preemptible node was reclaimed mid-grading the job was already gone from RabbitMQ and the
+# submission stayed in PROCESSING for good. With these, RabbitMQ hands it to the next worker; the
+# API refuses a second result (409) and the receiver skips submissions that are already graded.
+app.conf.task_acks_late = True
+app.conf.task_reject_on_worker_lost = True
+# Take one job at a time: a prefetched job would also be lost with the node.
+app.conf.worker_prefetch_multiplier = 1
+
 # One pool per worker process. Celery forks its pool processes after this module is imported, so a
 # pool created here would be copied into every process, and two processes could hand out the same
 # container at once. Each process builds and cleans up its own instead.
@@ -55,6 +64,9 @@ def process_submission(self, decoded_message):
             # Module-level double-underscore functions are accessible but conventionally private.
             # We call it to ensure the backend knows we are working on it.
             receiver.__update_submission_status(subm, "PROCESSING")
+        except receiver.AlreadyGraded:
+            logging.info(f"Submission {subm} already graded, skipping this delivery")
+            return
         except Exception as e:
             logging.warning(f"Failed to update status to PROCESSING for {subm}: {e}")
 
