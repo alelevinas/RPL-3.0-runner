@@ -19,6 +19,14 @@ logger = setup_logger("rpl_runner", log_file=log_path)
 
 URL_RUNNER = os.environ.get("URL_RUNNER", "http://runner:8000")
 
+# Statuses that mean the submission already has its result.
+GRADED_STATUSES = {"SUCCESS", "FAILURE", "BUILD_ERROR", "RUNTIME_ERROR", "TIME_OUT"}
+
+
+class AlreadyGraded(Exception):
+    """The API already has a result for this submission: a job delivered twice (RabbitMQ re-delivers
+    it when a worker dies before acknowledging it) or re-sent by the stuck-submission sweep."""
+
 # ... rest of the file ...
 
 def get_unit_test_extension(lang):
@@ -45,6 +53,9 @@ def ejecutar(submission_id, lang="c_std11", runner_url=None):
         if not submission_metadata:
             logger.error(f"Submission {submission_id} not found")
             return
+        if submission_metadata.get("status") in GRADED_STATUSES:
+            logger.info(f"Submission {submission_id} already graded ({submission_metadata['status']}), skipping")
+            return
 
         submission_rplfile_id = submission_metadata["submission_rplfile_id"]
         activity_unit_tests_content = submission_metadata["activity_unit_tests_content"]
@@ -55,7 +66,11 @@ def ejecutar(submission_id, lang="c_std11", runner_url=None):
         submission_rplfile_path = os.path.join(tmpdir, "submission.tar.gz")
         __get_rplfile(submission_rplfile_id, submission_rplfile_path)
 
-        __update_submission_status(submission_id, "PROCESSING")
+        try:
+            __update_submission_status(submission_id, "PROCESSING")
+        except AlreadyGraded:
+            logger.info(f"Submission {submission_id} was graded meanwhile, skipping")
+            return
 
         submission_tar_path = os.path.join(tmpdir, "submission_for_runner.tar")
         __create_submission_tar_for_runner(
@@ -113,6 +128,8 @@ def __update_submission_status(submission_id, status):
         json={"status": status},
         headers={"Authorization": f"Bearer {API_KEY}"}
     )
+    if response.status_code == 409:
+        raise AlreadyGraded(submission_id)
     if response.status_code != 200:
         logger.error(f"Error updating submission status: {response.json()}")
         raise Exception(
@@ -181,6 +198,10 @@ def __post_exec_log(submission_id, execution_results):
         json=execution_results,
         headers={"Authorization": f"Bearer {API_KEY}"}
     )
+    if response.status_code == 409:
+        # Another delivery of this job saved its result first; that one stands.
+        logger.info(f"Submission {submission_id} already had a result, this one was not saved")
+        return
     if response.status_code != 201:
         logger.error(f"Error posting execution log: {response.json()}")
         raise Exception(

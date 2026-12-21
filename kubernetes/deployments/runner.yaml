@@ -18,6 +18,10 @@ spec:
         tier: backend
         track: stable
     spec:
+      # A preempted node gives its pods about 30 s. On SIGTERM Celery stops taking jobs and finishes
+      # the one it is grading (a few seconds); if that doesn't fit, the job was never acknowledged
+      # and RabbitMQ re-delivers it (task_acks_late in celery_app.py).
+      terminationGracePeriodSeconds: 25
       nodeSelector:
         cloud.google.com/gke-preemptible: "true"
       tolerations:
