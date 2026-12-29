@@ -51,13 +51,22 @@ RUN tar -zxvf /runner-libs/c/criterion_rpl_v2.tar.gz -C /runner-libs/c/ && \
 
 COPY ["go.mod", "go.sum", "/"]
 
-# Bake testify and its dependencies (go.sum) into the image, and pre-build the assert package.
+# Bake testify and its dependencies (go.sum) into the image.
 # This used to end with `go clean -cache -modcache`, which deleted what it had just fetched:
 # every runner then downloaded them from the internet on its first Go unit-test submission
 # (about 20 s, and grading needed outbound internet). /go is handed to the runner user below.
+# Then compile an example the way a submission is compiled (go_Makefile), which leaves everything a
+# usual exercise needs in Go's build cache. go_cache.py keeps those files from being cleaned up.
+COPY ["go_warmup/", "/tmp/go_warmup/"]
 RUN cd / && \
     go mod download && \
-    go build github.com/stretchr/testify/assert
+    cp go.mod go.sum /tmp/go_warmup/ && \
+    cd /tmp/go_warmup && \
+    go build main.go && \
+    go build -o main && \
+    go test -c -o main && \
+    cd / && rm -r /tmp/go_warmup && \
+    find "$GOCACHE" -type f ! -name trim.txt > /go_cache_files.txt
 
 # Install Rust for root and make it available to the runner user
 USER runner
