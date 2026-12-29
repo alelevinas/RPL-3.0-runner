@@ -44,19 +44,48 @@ RPL-3.0-runner/
     └── fixtures/             Source code fixtures used by integration tests
 ```
 
-## Running Tests
+## Testing
 
 ```bash
-make test                          # all tests (Layer 1 + Layer 2 where tools available)
-pytest -m "not integration"        # Layer 1 only (fastest, no compilers needed)
-pytest -m integration -v           # Layer 2 only
+python3.13 -m venv venv && venv/bin/pip install -r requirements.txt     # once
+venv/bin/python -m pytest -m "not integration"                          # 82 tests in December 2026, seconds
 ```
 
-## Agent Tasks
+If tests fail to load with `No module named 'flask'` or `'docker'`, you are using another Python.
 
-Useful work an agent can do:
+The integration tests compile and run real code. Tests whose compiler is missing are skipped, so on most
+computers they prove little. Run them inside the runner's image, as CI does:
 
-- **Add a new language** (e.g., Java): add `java_runner.py` in `runners/`, a `java_Makefile` in `makefiles/`, update `custom_runners` dict in `executor.py`, add fixtures in `tests/fixtures/java/`, add `TestJavaIO` / `TestJavaUnit` classes in `test_integration.py`.
-- **Improve error extraction**: expand regex patterns in `runner_server/shared/mistake_matcher.py` for better student-facing hints.
-- **Security audit**: scan `runner_server/Dockerfile` base image for CVEs.
-- **Layer 3 E2E tests**: implement Docker-based end-to-end tests as described in `TESTING.md`.
+```bash
+docker build --platform linux/amd64 -t rpl-runner ./runner_server
+docker run --rm --platform linux/amd64 --entrypoint bash -v "$PWD:/workspace:ro" -w /workspace rpl-runner \
+  -c "pip3 install -q --break-system-packages pytest pytest-mock && python3 -m pytest tests/test_integration.py -p no:cacheprovider"
+```
+
+All 14 should pass. To also try the queue, the worker and the APIs, use the workspace repo's `e2e/`
+folder: `e2e/smoke.py` submits C, Python, Go and Rust.
+
+For any change to how code runs, try four programs: one that passes, one that fails its tests, one that
+doesn't compile and one that never ends. More is in [TESTING.md](TESTING.md).
+
+## Things to know
+
+- Expected outputs are written without a trailing newline; the runner strips one from the program's.
+- Python programs echo each `input()` line, so it is part of the expected output.
+- Go unit-test activities need a `func main()` in their starting files. Rust files are `main.rs` or
+  `lib.rs`, and the worker moves them to `src/`.
+- A job is acknowledged only after it's graded, so it can be delivered twice. Skip a submission that is
+  already graded.
+- `shared/` is copied here twice, in `shared/` and `runner_server/shared/`, and also in the API's repo.
+  Keep the copies in step.
+
+## Adding a language
+
+Add `<lang>_runner.py` in `runners/`, `<lang>_Makefile` in `makefiles/`, an entry in `custom_runners` in
+`executor.py`, fixtures in `tests/fixtures/<lang>/`, and IO and unit classes in `test_integration.py`.
+The API has to accept the language too.
+
+## Merging
+
+Merging into `main` of `reinvent-fiuba/RPL-3.0-runner` deploys to production at once. Never merge without
+a maintainer's explicit OK.
