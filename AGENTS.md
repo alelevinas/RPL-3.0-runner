@@ -48,7 +48,7 @@ RPL-3.0-runner/
 
 ```bash
 python3.13 -m venv venv && venv/bin/pip install -r requirements.txt     # once
-venv/bin/python -m pytest -m "not integration"                          # 82 tests in December 2026, seconds
+venv/bin/python -m pytest -m "not integration"                          # 83 tests in December 2026, seconds
 ```
 
 If tests fail to load with `No module named 'flask'` or `'docker'`, you are using another Python.
@@ -72,8 +72,8 @@ doesn't compile and one that never ends. More is in [TESTING.md](TESTING.md).
 
 - Expected outputs are written without a trailing newline; the runner strips one from the program's.
 - Python programs echo each `input()` line, so it is part of the expected output.
-- Go unit-test activities need a `func main()` in their starting files. Rust files are `main.rs` or
-  `lib.rs`, and the worker moves them to `src/`.
+- Go unit-test activities need a `func main()` in their starting files. Rust files are `main.rs`, or
+  `lib.rs` for unit tests, and the worker moves them to `src/`. Python always runs `assignment_main.py`.
 - A job is acknowledged only after it's graded, so it can be delivered twice. Skip a submission that is
   already graded.
 - `shared/` is copied here twice, in `shared/` and `runner_server/shared/`, and also in the API's repo.
