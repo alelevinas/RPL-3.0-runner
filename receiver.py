@@ -137,6 +137,13 @@ def __update_submission_status(submission_id, status):
         )
 
 
+def __add_text(tar, tarinfo, text):
+    # The size is in bytes: counting characters cut the end off texts with accents.
+    data = text.encode("utf-8")
+    tarinfo.size = len(data)
+    tar.addfile(tarinfo=tarinfo, fileobj=io.BytesIO(data))
+
+
 def __create_submission_tar_for_runner(
     submission_tar_path, 
     submission_rplfile_path, 
@@ -160,20 +167,12 @@ def __create_submission_tar_for_runner(
                 unit_test_info = tarfile.TarInfo(
                     name="unit_test." + get_unit_test_extension(activity_language)
                 )
-            unit_test_info.size = len(activity_unit_tests_file_content)
-            tar.addfile(
-                tarinfo=unit_test_info,
-                fileobj=io.BytesIO(activity_unit_tests_file_content.encode("utf-8")),
-            )
+            __add_text(tar, unit_test_info, activity_unit_tests_file_content)
         if activity_io_tests:
             logger.info("Adding IO test files to tar")
             for i, io_test in enumerate(activity_io_tests):
                 IO_test_info = tarfile.TarInfo(name=f"IO_test_{i}.txt")
-                IO_test_info.size = len(io_test)
-                tar.addfile(
-                    tarinfo=IO_test_info,
-                    fileobj=io.BytesIO(io_test.encode("utf-8")),
-                )
+                __add_text(tar, IO_test_info, io_test)
 
 
 def __post_to_runner(submission_tar_path, activity_compilation_flags, lang, test_mode, runner_url):

@@ -74,6 +74,18 @@ class TestCreateSubmissionTar:
                 assert "main.c" in names
                 assert "unit_test.c" in names
 
+    def test_texts_with_accents_are_complete(self):
+        unit_test, io_input = "// aserción\nint x;\n}", "año ñandú 123"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source_tar = self._make_source_tar(tmpdir, {"main.c": "int main(){}"})
+            output_tar = os.path.join(tmpdir, "output.tar")
+
+            _create_tar(output_tar, source_tar, unit_test, [io_input], "c_std11")
+
+            with tarfile.open(output_tar) as tar:
+                assert tar.extractfile("unit_test.c").read().decode() == unit_test
+                assert tar.extractfile("IO_test_0.txt").read().decode() == io_input
+
     def test_rust_files_get_src_prefix(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             source_tar = self._make_source_tar(tmpdir, {"lib.rs": "fn main(){}"})
