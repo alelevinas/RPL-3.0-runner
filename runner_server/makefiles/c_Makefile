@@ -3,7 +3,10 @@ CC := gcc
 VALGRIND = valgrind --leak-check=full --track-origins=yes --show-reachable=yes --error-exitcode=2
 ARCHIVOS = $(wildcard *.c)
 ARCHIVOS_SIN_UNIT_TEST := $(filter-out unit_test.c, $(ARCHIVOS))
-ARCHIVOS_PARA_UNIT_TEST := $(filter-out main.c, $(ARCHIVOS))
+# A unit_test.c that #includes main.c already has the student's code; one that only declares the
+# functions needs main.c compiled and linked too. Both kinds are in use.
+INCLUYE_MAIN := $(shell grep -E '^[[:space:]]*.[[:space:]]*include[[:space:]]*"(\./)?main\.c"' unit_test.c 2>/dev/null)
+ARCHIVOS_PARA_UNIT_TEST := $(if $(INCLUYE_MAIN),$(filter-out main.c, $(ARCHIVOS)),$(ARCHIVOS))
 
 # Delete source files so students can't read and print test cases
 # @ --> don't print command to stdout
@@ -19,14 +22,15 @@ build_pre_unit_test: $(ARCHIVOS_SIN_UNIT_TEST)
 	$(CC) ${CFLAGS} -c $^ ${LDFLAGS}
 
 
-# unit_test.c typically #includes main.c, so rename student main() to avoid
-# overriding criterion's main() from -lcriterion (object files win over shared libs)
+# If the student's code has a main(), rename it: it would replace criterion's, from -lcriterion
+# (object files win over shared libs). Here it can come from an #include, and in main.o from main.c.
 unit_test.o: unit_test.c
 	$(CC) ${CFLAGS} -Dmain=__student_main -c unit_test.c -o unit_test.o
 
 # Build with criterion lib and delete source files so students can't read and print test cases
 # @ --> don't print command to stdout
 build_unit_test: $(ARCHIVOS_PARA_UNIT_TEST:.c=.o)
+	@test ! -f main.o || objcopy --redefine-sym main=__student_main main.o
 	$(CC) ${CFLAGS} -o main $^ ${LDFLAGS} -lcriterion
 	@rm ${ARCHIVOS}
 
