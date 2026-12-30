@@ -63,7 +63,7 @@ docker run --rm --platform linux/amd64 --entrypoint bash -v "$PWD:/workspace:ro"
   -c "pip3 install -q --break-system-packages pytest pytest-mock && python3 -m pytest tests/test_integration.py tests/test_limits.py -p no:cacheprovider"
 ```
 
-All 26 should pass. To also try the queue, the worker and the APIs, use the workspace repo's `e2e/`
+All 30 should pass. To also try the queue, the worker and the APIs, use the workspace repo's `e2e/`
 folder: `e2e/smoke.py` submits C, Python, Go and Rust.
 
 For any change to how code runs, try six programs: one that passes, one that fails its tests, one that
@@ -75,6 +75,8 @@ normal one afterwards: it has to pass too. More is in [TESTING.md](TESTING.md).
 
 - Expected outputs are written without a trailing newline; the runner strips one from the program's.
 - Python programs echo each `input()` line, so it is part of the expected output.
+- A C `unit_test.c` can `#include "main.c"` or only declare its functions. Try both when you change
+  `c_Makefile`.
 - Go unit-test activities need a `func main()` in their starting files. Rust files are `main.rs`, or
   `lib.rs` for unit tests, and the worker moves them to `src/`. Python always runs `assignment_main.py`.
 - Compiling Go's testify takes about a minute of CPU, so the image comes with it compiled, and

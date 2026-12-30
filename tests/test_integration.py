@@ -306,6 +306,27 @@ class TestCUnit:
         finally:
             os.unlink(tar_path)
 
+    @pytest.mark.parametrize("main_c", [
+        "int add(int a, int b) { return a + b; }\n",
+        "int add(int a, int b) { return a + b; }\nint main(void) { return add(0, 0); }\n",
+    ], ids=["without main()", "with main()"])
+    @pytest.mark.parametrize("header", ["int add(int, int);", '#include "main.c"'], ids=["declares", "includes"])
+    def test_unit_tests_that_declare_or_include_the_students_code(self, monkeypatch, tmp_path, header, main_c):
+        """Left out of the link, main.c was missing for the tests that only declare its functions."""
+        _patch_c_generate(monkeypatch)
+        fixture = tmp_path / "files"
+        fixture.mkdir()
+        (fixture / "main.c").write_text(main_c)
+        (fixture / "unit_test.c").write_text(
+            f"#include <criterion/criterion.h>\n{header}\n"
+            "Test(s, good) { cr_assert_eq(add(2, 3), 5); }\nTest(s, bad) { cr_assert_eq(add(2, 3), 6); }\n")
+        tar_path = str(tmp_path / "s.tar")
+        _build_tar(str(fixture), tar_path)
+        result = process("c_std11", "unit_test", tar_path)
+        assert result["tests_execution_result_status"] == STATUS_OK, result["tests_execution_stderr"]
+        summary = result["unit_test_suite_result_summary"]
+        assert (summary["amount_passed"], summary["amount_failed"]) == (1, 1)
+
     def test_failing_unit_tests_still_success_execution(self, monkeypatch):
         _patch_c_generate(monkeypatch)
         with tempfile.TemporaryDirectory() as fixture:
