@@ -1,17 +1,13 @@
 import pytest
 import subprocess
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from c_runner import CRunner
 from python_runner import PythonRunner
 
 class TestLinting:
+    @patch("runner.Runner.exec_cmd")
     @patch("subprocess.Popen")
-    def test_c_runner_lint_calls_cppcheck(self, mock_popen):
-        # Setup mock
-        mock_process = MagicMock()
-        mock_process.communicate.return_value = (b"cppcheck output", b"")
-        mock_process.returncode = 0
-        mock_popen.return_value = mock_process
+    def test_c_runner_lint_calls_cppcheck(self, mock_popen, mock_exec_cmd):
         
         runner = CRunner("/tmp/test", "unit_test")
         runner.lint()
@@ -21,15 +17,12 @@ class TestLinting:
         assert "cppcheck" in args[0]
         assert "--enable=all" in args[0]
 
+    @patch("runner.Runner.exec_cmd")
     @patch("subprocess.Popen")
     @patch("pathlib.Path.glob")
-    def test_python_runner_lint_calls_pylint(self, mock_glob, mock_popen):
+    def test_python_runner_lint_calls_pylint(self, mock_glob, mock_popen, mock_exec_cmd):
         # Setup mocks
         mock_glob.return_value = ["file1.py"]
-        mock_process = MagicMock()
-        mock_process.communicate.return_value = (b"pylint output", b"")
-        mock_process.returncode = 0
-        mock_popen.return_value = mock_process
         
         runner = PythonRunner("/tmp/test", "unit_test")
         runner.lint()

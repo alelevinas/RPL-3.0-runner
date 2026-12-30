@@ -3,7 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from runner import Runner, RunnerError
+from runner import Runner
 
 class PythonRunner(Runner):
     def __init__(self, path, test_type, stdout=sys.stdout, stderr=sys.stderr):
@@ -48,15 +48,4 @@ class PythonRunner(Runner):
         else:
             build_command = "build_unit_test"
 
-        return (
-            "Building",
-            subprocess.Popen(
-                ["make", "-k", build_command],
-                cwd=self.path,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=self.stderr,
-                start_new_session=True,
-            ),
-        )
-
+        return ("Building", self.start(["make", "-k", build_command]))

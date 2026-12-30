@@ -49,8 +49,10 @@ spec:
           failureThreshold: 30
           periodSeconds: 10
         livenessProbe:
-          httpGet:
-            path: /health
+          # Not /health: the server handles one request at a time, so it doesn't answer while it's
+          # grading, and a few slow programs in a row got it restarted. gunicorn already replaces a
+          # server that hangs.
+          tcpSocket:
             port: 8000
           failureThreshold: 3
           periodSeconds: 30

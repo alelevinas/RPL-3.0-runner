@@ -17,6 +17,7 @@ from executor import (
 import go_parser
 import rust_parser
 import server as init_server
+from shared.dtos import TestsExecutionLogDTO
 
 
 # ---------------------------------------------------------------------------
@@ -179,9 +180,46 @@ class TestGoParser:
         assert result["amount_passed"] == 1
         assert result["amount_failed"] == 1
 
-    def test_empty_input(self):
-        result = go_parser.parse([])
-        assert result["amount_passed"] == 0
+    def test_a_test_that_never_ended_is_an_error(self):
+        # Infinite recursion, no memory left, os.Exit: Go prints no result for the test that did it.
+        lines = [
+            "=== RUN   TestFine",
+            "--- PASS: TestFine (0.00s)",
+            "=== RUN   TestDies",
+            "last words",
+        ]
+        result = go_parser.parse(lines)
+        assert (result["amount_passed"], result["amount_failed"], result["amount_errored"]) == (1, 0, 1)
+        died = result["single_test_reports"][1]
+        assert died["status"] == "ERROR"
+        assert "se cortó antes de terminar" in died["messages"] and "last words" in died["messages"]
+
+    def test_subtests_get_their_own_result(self):
+        lines = [
+            "=== RUN   TestAll",
+            "=== RUN   TestAll/one",
+            "=== RUN   TestAll/two",
+            "    wrong answer",
+            "--- FAIL: TestAll (0.00s)",
+            "    --- PASS: TestAll/one (0.00s)",
+            "    --- FAIL: TestAll/two (0.00s)",
+        ]
+        result = go_parser.parse(lines)
+        assert [t["status"] for t in result["single_test_reports"]] == ["FAILED", "PASSED", "FAILED"]
+        assert (result["amount_passed"], result["amount_failed"], result["amount_errored"]) == (1, 2, 0)
+
+    def test_skipped_test(self):
+        result = go_parser.parse(["=== RUN   TestLater", "--- SKIP: TestLater (0.00s)"])
+        assert result["single_test_reports"][0]["status"] == "SKIPPED"
+        assert result["amount_errored"] == 0
+
+    def test_a_program_that_ends_before_the_tests_does_not_pass(self):
+        # os.Exit in init(): no test failed, and the API took that as passed.
+        result = go_parser.parse(["bye\n"])
+        assert (result["amount_passed"], result["amount_errored"]) == (0, 1)
+
+    def test_no_tests(self):
+        result = go_parser.parse(["testing: warning: no tests to run\n", "PASS\n"])
         assert result["single_test_reports"] == []
 
 
@@ -290,6 +328,19 @@ class TestFlaskServer:
         response = client.post("/", data={})
         # Flash + redirect pattern
         assert response.status_code == 302
+
+    def test_an_unexpected_error_is_still_a_valid_result(self, client, monkeypatch):
+        # The API refused the old answer, so the submission stayed in PROCESSING.
+        def broken(**kwargs):
+            raise ValueError("x" * 1000)
+
+        monkeypatch.setattr(init_server, "process", broken)
+        monkeypatch.setattr(init_server, "UPLOAD_FOLDER", tempfile.mkdtemp())
+        response = client.post("/", content_type="multipart/form-data", data={
+            "file": (io.BytesIO(b"x"), "s.tar"), "cflags": "", "lang": "c_std11", "test_mode": "IO"})
+        result = TestsExecutionLogDTO(**json.loads(response.data))
+        assert result.tests_execution_result_status == "ERROR"
+        assert len(result.tests_execution_exit_message) <= 255
 
     def test_post_rejects_empty_filename(self, client):
         data = {"file": (io.BytesIO(b""), "")}

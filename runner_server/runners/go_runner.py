@@ -1,10 +1,9 @@
 import shutil
-import subprocess
 import sys
 from os import listdir
 
 from go_cache import keep_image_cache
-from runner import Runner, RunnerError
+from runner import Runner
 
 
 class GoRunner(Runner):
@@ -22,47 +21,6 @@ class GoRunner(Runner):
 
     def build_cmd(self):
         if self.test_type == "IO":
-            return (
-                "Building",
-                subprocess.Popen(
-                    ["make", "-k", "build"],
-                    cwd=self.path,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=self.stderr,
-                    start_new_session=True,
-                ),
-            )
-        else:
-            # First we check that the student files compile,
-            # otherwise the error message will be mixed with criterion files
-            build_only_sudent_files = subprocess.Popen(
-                ["make", "-k", "build_pre_unit_test"],
-                cwd=self.path,
-                stdin=subprocess.DEVNULL,
-                stdout=self.stdout,
-                stderr=self.stderr,
-            )
-
-            output, _ = build_only_sudent_files.communicate()
-
-            if build_only_sudent_files.returncode != 0:
-                self.my_print(
-                    f"BUILD ERROR: error_code --> {build_only_sudent_files.returncode}"
-                )
-                raise RunnerError(
-                    self.stage,
-                    f"Error de compilación. Codigo Error {build_only_sudent_files.returncode}",
-                )
-
-            return (
-                "Building",
-                subprocess.Popen(
-                    ["make", "-k", "build_unit_test"],
-                    cwd=self.path,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=self.stderr,
-                    start_new_session=True,
-                ),
-            )
+            return ("Building", self.start(["make", "-k", "build"]))
+        self.build_student_files()
+        return ("Building", self.start(["make", "-k", "build_unit_test"]))

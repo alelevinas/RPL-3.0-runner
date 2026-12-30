@@ -40,6 +40,7 @@ RPL-3.0-runner/
 │   └── shared/            Pydantic DTOs + enums (synced from workspace shared/)
 └── tests/
     ├── test_executor.py, test_lint.py, test_receiver.py, test_prewarmer.py
+    ├── test_celery_app.py, test_limits.py
     ├── test_integration.py   Layer 2: executor.process() per language × test type
     └── fixtures/             Source code fixtures used by integration tests
 ```
@@ -48,7 +49,7 @@ RPL-3.0-runner/
 
 ```bash
 python3.13 -m venv venv && venv/bin/pip install -r requirements.txt     # once
-venv/bin/python -m pytest -m "not integration"                          # 89 tests in December 2026, seconds
+venv/bin/python -m pytest -m "not integration"                          # 116 tests in December 2026, seconds
 ```
 
 If tests fail to load with `No module named 'flask'` or `'docker'`, you are using another Python.
@@ -59,14 +60,16 @@ computers they prove little. Run them inside the runner's image, as CI does:
 ```bash
 docker build --platform linux/amd64 -t rpl-runner ./runner_server
 docker run --rm --platform linux/amd64 --entrypoint bash -v "$PWD:/workspace:ro" -w /workspace rpl-runner \
-  -c "pip3 install -q --break-system-packages pytest pytest-mock && python3 -m pytest tests/test_integration.py -p no:cacheprovider"
+  -c "pip3 install -q --break-system-packages pytest pytest-mock && python3 -m pytest tests/test_integration.py tests/test_limits.py -p no:cacheprovider"
 ```
 
-All 14 should pass. To also try the queue, the worker and the APIs, use the workspace repo's `e2e/`
+All 26 should pass. To also try the queue, the worker and the APIs, use the workspace repo's `e2e/`
 folder: `e2e/smoke.py` submits C, Python, Go and Rust.
 
-For any change to how code runs, try four programs: one that passes, one that fails its tests, one that
-doesn't compile and one that never ends. More is in [TESTING.md](TESTING.md).
+For any change to how code runs, try six programs: one that passes, one that fails its tests, one that
+doesn't compile, one that never ends, one that uses all the memory it can and one with infinite recursion.
+Run them in a container with production's limits (`--cpus 0.3 --memory 800m --memory-swap 800m`), and send a
+normal one afterwards: it has to pass too. More is in [TESTING.md](TESTING.md).
 
 ## Things to know
 
@@ -78,6 +81,14 @@ doesn't compile and one that never ends. More is in [TESTING.md](TESTING.md).
   `go_cache.py` stops Go from deleting that after five days. When you update Go or testify, or see
   `Error en Building. TIMEOUT`, try a unit test in a new container with `--cpus 0.3 --memory 800m`. The
   first one should take under 10 seconds, also when the image is a week old.
+- Every submission has to end with a result the API accepts; with any other it stays in "processing".
+  When grading itself fails, `celery_app.py` tries again and then saves an error as the result.
+- A student's program gets 200 MB less than the container, up to 600 MB (`runners/limits.py`). If the
+  container itself runs out, the kernel kills the runner and that submission's result is lost.
+- All the steps of a submission share 50 seconds (`TOTAL_TIMEOUT`), because gunicorn drops it at 60. IO
+  tests run one at a time.
+- Start commands with `Runner.start()` and wait for them with `exec_cmd()`: that's what applies the limits
+  and stops whatever the program leaves running.
 - A job is acknowledged only after it's graded, so it can be delivered twice. Skip a submission that is
   already graded.
 - `shared/` is copied here twice, in `shared/` and `runner_server/shared/`, and also in the API's repo.
