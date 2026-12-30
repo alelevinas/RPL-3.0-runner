@@ -1,8 +1,11 @@
 import os
-import signal
+import selectors
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+import limits
 
 
 class RunnerError(Exception):
@@ -23,6 +26,10 @@ class Runner:
 
     BUILD_TIMEOUT = 40
     RUN_TIMEOUT = 20
+    # For all the steps together. gunicorn (Dockerfile) drops a submission at 60 seconds, without a result.
+    TOTAL_TIMEOUT = 50
+    MEMORY_CHECK_INTERVAL = 0.1
+    MAX_OUTPUT = 1024 * 1024  # the result keeps the first 10,000 characters
 
     def __init__(self, path, test_type, stdout=sys.stdout, stderr=sys.stderr):
         """
@@ -34,6 +41,8 @@ class Runner:
         self.stdout = stdout
         self.stderr = stderr
         self.logger = get_logger(stdout)
+        self.deadline = time.monotonic() + self.TOTAL_TIMEOUT
+        self.memory_limit = limits.program_memory_limit()
 
     def process(self):
         """
@@ -57,42 +66,111 @@ class Runner:
         """
         pass
 
+    def remaining_time(self, timeout):
+        """The step's own limit, or what's left for the whole submission when that's less."""
+        return min(timeout, max(0, self.deadline - time.monotonic()))
+
     def exec_cmd(self, cmd, timeout):
         """
-        Executes a single command and logs the output.
-        Receives the command name (just for logging) and the actual subprocess.Popen instance
+        Waits for a command and logs its output.
+        Receives the command name (just for logging) and the actual subprocess.Popen instance, which
+        has to be started with start_new_session=True so that all of its processes can be found.
         Everything between 'start_*' and 'end_*' is what the student will see as output.
+        Raises TimeOutError or RunnerError if the command had to be stopped.
         """
         cmd_name, cmd_cmd = cmd
         self.logger.info(cmd_name)
         self.logger.info(f"start_{self.stage}")
-        output = ""
-        try:
-            output, _ = cmd_cmd.communicate(timeout=timeout)
-
-            output = output.decode("utf-8", "replace").rstrip()            
-            self.log(output)            
+        output, problem = self._wait_for(cmd_cmd, self.remaining_time(timeout))
+        output = output.decode("utf-8", "replace").rstrip()
+        if problem is None:
+            self.log(output)
             self.logger.info(f"end_{self.stage}")
-
             return output
 
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(os.getpgid(cmd_cmd.pid), signal.SIGKILL)  # Send the signal to all the process groups
-            except OSError:
-                self.log(f"Process with PID {cmd_cmd.pid} does not exist")
+        self.log("TIMEOUT" if problem == "TIMEOUT" else "MEMORY LIMIT")
+        if output:
+            self.log(output)
+        if problem == "TIMEOUT":
+            raise TimeOutError(self.stage, f"Error en {cmd_name}. TIMEOUT")
+        raise RunnerError(
+            self.stage,
+            f"Error en {cmd_name}. El programa usó demasiada memoria "
+            f"(el máximo es {self.memory_limit // limits.MB} MB). Fijate si tiene una recursión infinita "
+            "o un ciclo que no termina.",
+        )
 
-            try:
-                os.killpg(os.getpgid(cmd_cmd.pid + 1), signal.SIGKILL)  # For some reason it happens that we are not sending SIGKILL to the main process executed by Makefile. This makes sure we send SIGKILL to that process, and not to the Makefile process
-            except OSError:
-                self.log(f"Process with PID {cmd_cmd.pid + 1} does not exist")
+    def _wait_for(self, process, timeout):
+        """
+        Reads the output until the program closes it, and stops the program if it takes too long or
+        uses too much memory. Returns the output and None, "TIMEOUT" or "MEMORY".
+        Only the start of the output is kept: a program that prints forever used to fill the memory of
+        this server.
+        """
+        deadline = time.monotonic() + timeout
+        output = bytearray()
+        problem = None
+        next_memory_check = 0
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    now = time.monotonic()
+                    if now >= deadline:
+                        # Ended, but it left something running that keeps the output open.
+                        problem = None if process.poll() is not None else "TIMEOUT"
+                        break
+                    if now >= next_memory_check:
+                        if limits.session_memory(process.pid) > self.memory_limit:
+                            problem = "MEMORY"
+                            break
+                        next_memory_check = now + self.MEMORY_CHECK_INTERVAL
+                    if not selector.select(min(self.MEMORY_CHECK_INTERVAL, deadline - now)):
+                        continue
+                    data = os.read(process.stdout.fileno(), 65536)
+                    if not data:
+                        break
+                    output += data[: self.MAX_OUTPUT - len(output)]
+            # It can close its output and keep running.
+            while problem is None and process.poll() is None:
+                if time.monotonic() >= deadline:
+                    problem = "TIMEOUT"
+                elif limits.session_memory(process.pid) > self.memory_limit:
+                    problem = "MEMORY"
+                else:
+                    time.sleep(0.02)
+        finally:
+            # Also after a normal end: whatever it left running would slow down the next submission.
+            limits.kill_session(process.pid)
+            process.wait()
+            process.stdout.close()
+        return bytes(output), problem
 
-            cmd_cmd.kill()
-            output, error = cmd_cmd.communicate()
-            self.log("TIMEOUT")
-            if error: self.log(error)
-            if output: self.log(output)
-            return "TIMEOUT"
+    def start(self, cmd, stdin=subprocess.DEVNULL, limited=False):
+        """Starts a command in the submission's folder, as exec_cmd needs it. `limited` is for the
+        student's program; compilers can need more, so those are only watched."""
+        return subprocess.Popen(
+            cmd,
+            cwd=self.path,
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=self.stderr,
+            start_new_session=True,
+            preexec_fn=limits.limit_process if limited else None,
+        )
+
+    def build_student_files(self):
+        """Compiles the student's files alone, so that their errors aren't mixed with the tests'."""
+        process = self.start(["make", "-k", "build_pre_unit_test"])
+        output, problem = self._wait_for(process, self.remaining_time(self.BUILD_TIMEOUT))
+        self.log(output.decode("utf-8", "replace").rstrip())
+        if problem == "TIMEOUT":
+            raise TimeOutError(self.stage, "Error de compilación. TIMEOUT")
+        if problem == "MEMORY":
+            raise RunnerError(self.stage, "Error de compilación. Se usó demasiada memoria")
+        if process.returncode != 0:
+            self.my_print(f"BUILD ERROR: error_code --> {process.returncode}")
+            raise RunnerError(self.stage, f"Error de compilación. Codigo Error {process.returncode}")
 
     def build(self):
         """
@@ -103,12 +181,9 @@ class Runner:
         self.stage = "BUILD"
         self.logger.info("Build Started")
         build_cmd = self.build_cmd()
-        output = self.exec_cmd(build_cmd, self.BUILD_TIMEOUT)
+        self.exec_cmd(build_cmd, self.BUILD_TIMEOUT)
 
         cmd_name, cmd_cmd = build_cmd
-        if cmd_cmd.returncode == -9:  # TIMEOUT
-            self.my_print(f"BUILD ERROR: error_code --> {cmd_cmd.returncode}")
-            raise TimeOutError(self.stage,f"Error en {cmd_name}. TIMEOUT")
         if cmd_cmd.returncode != 0:
             self.my_print(f"BUILD ERROR: error_code --> {cmd_cmd.returncode}")
             raise RunnerError(
@@ -126,13 +201,9 @@ class Runner:
         self.logger.info("Run Started")
 
         self.stage = "RUN"
-        run_cmds = self.run_cmd()
 
-        for cmd_name, cmd_cmd in run_cmds:
+        for cmd_name, cmd_cmd in self.run_cmd():
             self.exec_cmd((cmd_name, cmd_cmd), self.RUN_TIMEOUT)
-            if cmd_cmd.returncode == -9: # TIMEOUT
-                raise TimeOutError(self.stage,f"Error en {cmd_name}. TIMEOUT")
-
             if cmd_cmd.returncode != 0:
                 self.logger.info("RUN ERROR")
                 raise RunnerError(
@@ -153,75 +224,28 @@ class Runner:
         raise NotImplementedError()
 
     def build_cmd(self):
-        return (
-            "Building",
-            subprocess.Popen(
-                ["make", "-k", "build"],
-                cwd=self.path,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=self.stderr,
-                start_new_session=True,
-            ),
-        )
-        
+        return ("Building", self.start(["make", "-k", "build"]))
+
     def run_cmd(self):
         """
-        Returns a list of tuples with the structure (<process_name>, <subprocess.Popen instante>)
+        Yields tuples with the structure (<process_name>, <subprocess.Popen instance>)
         If it's an IO test, there will probably be multiple test scenarios therefore many runs.
+        They start one at a time, when asked for: started together, they shared the time and the memory,
+        and the ones after an infinite loop were never stopped.
         """
-        runs = []
-        if self.test_type == "IO":
-            cwd = Path(self.path)
-            io_input_files = list(cwd.glob("IO_test_*"))
+        if self.test_type != "IO":
+            yield "Running Unit Tests", self.start(["make", "-k", "run_unit_test"], limited=True)
+            return
 
-            if len(io_input_files) == 0:
-                return [
-                    (
-                        f"SIN UNIT TEST",
-                        subprocess.Popen(
-                            ["make", "-k", "run"],
-                            cwd=self.path,
-                            stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE,
-                            stderr=self.stderr,
-                            start_new_session=True,
-                        ),
-                    )
-                ]
-
-            for input_file in sorted(io_input_files):
-                f = open(
-                    input_file.resolve().as_posix(), "r"
-                )  # We don't care about resourses of a disposable docker container
-                runs.append(
-                    (
-                        f"IO TEST: {input_file.name}",
-                        subprocess.Popen(
-                            ["make", "-k", "run"],
-                            cwd=self.path,
-                            stdin=f,
-                            stdout=subprocess.PIPE,
-                            stderr=self.stderr,
-                            start_new_session=True,
-                        ),
-                    )
-                )
-        else:
-            return [
-                (
-                    "Running Unit Tests",
-                    subprocess.Popen(
-                        ["make", "-k", "run_unit_test"],
-                        cwd=self.path,
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.PIPE,
-                        stderr=self.stderr,
-                        start_new_session=True,
-                    ),
-                )
-            ]
-        return runs
+        # In number order: the API matches the outputs to its tests by position, and by name alone
+        # IO_test_10 comes before IO_test_2.
+        io_input_files = sorted(Path(self.path).glob("IO_test_*"), key=lambda path: (len(path.name), path.name))
+        if not io_input_files:
+            yield "SIN UNIT TEST", self.start(["make", "-k", "run"], limited=True)
+        for input_file in io_input_files:
+            with open(input_file, "rb") as f:
+                process = self.start(["make", "-k", "run"], stdin=f, limited=True)
+            yield f"IO TEST: {input_file.name}", process
 
     def my_print(self, m):
         print(m, file=self.stdout)

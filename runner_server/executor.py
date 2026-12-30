@@ -71,7 +71,7 @@ def process(lang, test_mode, filename, cflags=""):
         os.environ["CFLAGS"] = " ".join([x if "-l" not in x else "" for x in cflags.split()])
         os.environ["LDFLAGS"] = " ".join([x if "-l" in x else "" for x in cflags.split()])
 
-    with tempfile.TemporaryDirectory(prefix="corrector.") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="corrector.", ignore_cleanup_errors=True) as tmpdir:
         LOG.info(f"Extracting tarfile submission from {filename}")
         with tarfile.open(filename) as tar:
             tar.extractall(tmpdir)
@@ -79,9 +79,9 @@ def process(lang, test_mode, filename, cflags=""):
         # Escribimos los logs, stdout y stderr en archivos temporarios para despues poder devolverlo
         # y que el usuario vea que paso en su corrida
         with tempfile.TemporaryFile(
-            dir=tmpdir, prefix="stdout.", mode="w+", encoding="utf-8"
+            dir=tmpdir, prefix="stdout.", mode="w+", encoding="utf-8", errors="replace"
         ) as my_stdout, tempfile.TemporaryFile(
-            dir=tmpdir, prefix="stderr.", mode="w+", encoding="utf-8"
+            dir=tmpdir, prefix="stderr.", mode="w+", encoding="utf-8", errors="replace"
         ) as my_stderr:
             # Obtenemos el runner del lenguaje y modo seleccionado
             LOG.info("Running custom runner")

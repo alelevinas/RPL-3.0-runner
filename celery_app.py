@@ -48,12 +48,22 @@ def cleanup_prewarmer(**_kwargs):
         prewarmer.cleanup()
 
 
-@app.task(
-    name="process_submission",
-    bind=True,
-    autoretry_for=(Exception,),
-    retry_kwargs={'max_retries': 3, 'countdown': 5}
+MAX_RETRIES = 3
+# A program that takes the runner down would do it again on every retry, and each time the next
+# submissions wait for it to restart. The second try is for a runner that went away by itself.
+MAX_RETRIES_AFTER_CRASH = 1
+
+CRASHED_MESSAGE = (
+    "El corrector se cortó dos veces al ejecutar esta entrega. Suele pasar cuando el programa usa "
+    "demasiada memoria. Revisalo y volvé a enviarla."
 )
+NOT_GRADED_MESSAGE = (
+    "No pudimos corregir esta entrega por un problema del corrector. Volvé a enviarla y, si vuelve a "
+    "pasar, avisale a tu docente."
+)
+
+
+@app.task(name="process_submission", bind=True, max_retries=MAX_RETRIES)
 def process_submission(self, decoded_message):
     logging.info(f"Processing submission: {decoded_message}")
     subm, lang = decoded_message.split()
@@ -84,7 +94,15 @@ def process_submission(self, decoded_message):
 
     except Exception as e:
         logging.error(f"Error in process_submission: {e}")
-        raise e
+        crashed = isinstance(e, receiver.RunnerCrashed)
+        if self.request.retries < (MAX_RETRIES_AFTER_CRASH if crashed else MAX_RETRIES):
+            raise self.retry(exc=e, countdown=5)
+        if isinstance(e, receiver.RunnerUnavailable):
+            # Nothing wrong with this submission. The API re-sends the ones that don't move, and gives
+            # them a final result if that keeps failing (requeue_stuck_submissions).
+            raise
+        logging.error(f"Giving up on submission {subm}, saving an error as its result")
+        receiver.post_error_result(subm, CRASHED_MESSAGE if crashed else NOT_GRADED_MESSAGE)
 
 if __name__ == "__main__":
     app.start()

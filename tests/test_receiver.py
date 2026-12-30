@@ -9,6 +9,7 @@ import tempfile
 from unittest.mock import patch, MagicMock
 
 import pytest
+import requests
 
 import receiver
 
@@ -21,6 +22,7 @@ _get_rplfile = getattr(receiver, "__get_rplfile")
 _update_status = getattr(receiver, "__update_submission_status")
 _post_to_runner = getattr(receiver, "__post_to_runner")
 _post_exec_log = getattr(receiver, "__post_exec_log")
+_wait_for_runner = getattr(receiver, "__wait_for_runner")
 
 
 # ---------------------------------------------------------------------------
@@ -216,6 +218,35 @@ class TestPostToRunner:
             assert result == expected
         finally:
             os.unlink(tar_path)
+
+
+    @pytest.mark.parametrize("answer", [
+        requests.ConnectionError("Remote end closed connection without response"),
+        requests.Timeout("too long"),
+        requests.exceptions.JSONDecodeError("not JSON", "<html>", 0),
+    ])
+    @patch("receiver.requests.post")
+    def test_no_answer_means_the_runner_crashed(self, mock_post, answer, tmp_path):
+        tar = tmp_path / "s.tar"
+        tar.write_bytes(b"x")
+        mock_post.side_effect = answer
+        with pytest.raises(receiver.RunnerCrashed):
+            _post_to_runner(str(tar), "", "c_std11", "IO", "http://localhost:8000")
+
+
+class TestWaitForRunner:
+    @patch("receiver.time.sleep")
+    @patch("receiver.requests.get")
+    def test_waits_until_it_answers(self, mock_get, mock_sleep):
+        mock_get.side_effect = [requests.ConnectionError("refused"), MagicMock(status_code=503), MagicMock(status_code=200)]
+        _wait_for_runner("http://localhost:8000")
+        assert mock_get.call_count == 3
+
+    @patch("receiver.RUNNER_READY_TIMEOUT", 0)
+    @patch("receiver.requests.get", side_effect=requests.ConnectionError("refused"))
+    def test_gives_up_in_the_end(self, mock_get):
+        with pytest.raises(receiver.RunnerUnavailable):
+            _wait_for_runner("http://localhost:8000")
 
 
 # ---------------------------------------------------------------------------

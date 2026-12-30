@@ -41,10 +41,15 @@ def upload_file():
         try:
             result = process(lang=lang, test_mode=test_mode, filename=dir, cflags=cflags)
         except Exception as e:
-            result = {}
-            result["tests_execution_result_status"] = "UNKNOWN_ERROR"
-            result["tests_execution_stage"] = "unknown"
-            result["tests_execution_exit_message"] = str(e)
+            # A result the API accepts: with any other, the submission stays in PROCESSING.
+            app.logger.exception("Could not grade the submission")
+            result = {
+                "tests_execution_result_status": "ERROR",
+                "tests_execution_stage": "unknown",
+                "tests_execution_exit_message": f"No se pudo corregir la entrega: {e}"[:255],
+                "tests_execution_stderr": "",
+                "tests_execution_stdout": "",
+            }
         finally:
             os.system(f'rm -r -f {UPLOAD_FOLDER}/*')
         return json.dumps(result)

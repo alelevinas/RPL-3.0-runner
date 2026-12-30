@@ -5,6 +5,7 @@ import sys
 import tarfile
 import tempfile
 import os
+import time
 
 import requests
 
@@ -27,7 +28,21 @@ class AlreadyGraded(Exception):
     """The API already has a result for this submission: a job delivered twice (RabbitMQ re-delivers
     it when a worker dies before acknowledging it) or re-sent by the stuck-submission sweep."""
 
-# ... rest of the file ...
+
+class RunnerUnavailable(Exception):
+    """The runner didn't answer its health check in time, so it wasn't sent anything."""
+
+
+class RunnerCrashed(Exception):
+    """The runner got the submission and never answered: it was killed, or it hung."""
+
+
+# How long to wait for the runner to be ready. On GKE it starts together with the worker and takes
+# longer, and it restarts when a program uses up its memory.
+RUNNER_READY_TIMEOUT = 300
+# The runner stops a submission after 50 seconds, and gunicorn drops it at 60.
+RUNNER_TIMEOUT = 120
+API_TIMEOUT = 30
 
 def get_unit_test_extension(lang):
     if "python" in lang:
@@ -81,6 +96,7 @@ def ejecutar(submission_id, lang="c_std11", runner_url=None):
             lang
         )
 
+        __wait_for_runner(runner_url)
         execution_results = __post_to_runner(
             submission_tar_path,
             activity_compilation_flags,
@@ -98,7 +114,8 @@ def __get_submission_metadata(submission_id):
     logger.info(f"Obtaining submission data {submission_id}")
     response = requests.get(
         f"{URL_RPL_BACKEND}/api/v3/submissions/{submission_id}",
-        headers={"Authorization": f"Bearer {API_KEY}"}
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        timeout=API_TIMEOUT
     )
     if response.status_code == 404:
         return None
@@ -112,7 +129,8 @@ def __get_rplfile(rplfile_id, dest_path):
     logger.info(f"Obtaining submission files {rplfile_id}")
     response = requests.get(
         f"{URL_RPL_BACKEND}/api/v3/RPLFile/{rplfile_id}",
-        headers={"Authorization": f"Bearer {API_KEY}"}
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        timeout=API_TIMEOUT
     )
     if response.status_code != 200:
         logger.error(f"Error obtaining RPL file {rplfile_id}: {response.text}")
@@ -126,7 +144,8 @@ def __update_submission_status(submission_id, status):
     response = requests.put(
         f"{URL_RPL_BACKEND}/api/v3/submissions/{submission_id}/status",
         json={"status": status},
-        headers={"Authorization": f"Bearer {API_KEY}"}
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        timeout=API_TIMEOUT
     )
     if response.status_code == 409:
         raise AlreadyGraded(submission_id)
@@ -175,27 +194,57 @@ def __create_submission_tar_for_runner(
                 __add_text(tar, IO_test_info, io_test)
 
 
+def __wait_for_runner(runner_url):
+    deadline = time.monotonic() + RUNNER_READY_TIMEOUT
+    while True:
+        try:
+            if requests.get(f"{runner_url}/health", timeout=5).status_code == 200:
+                return
+        except requests.RequestException:
+            pass
+        if time.monotonic() >= deadline:
+            raise RunnerUnavailable(f"The runner at {runner_url} is not answering")
+        logger.info(f"Waiting for the runner at {runner_url}")
+        time.sleep(2)
+
+
 def __post_to_runner(submission_tar_path, activity_compilation_flags, lang, test_mode, runner_url):
     with open(submission_tar_path, "rb") as sub_tar:
         logger.info(f"POSTing submission to runner server at {runner_url}")
-        response = requests.post(
-            f"{runner_url}/",
-            files={
-                "file": ("submissionRECEIVED.tar", sub_tar),
-                "cflags": (None, activity_compilation_flags),
-                "lang": (None, lang),
-                "test_mode": (None, test_mode),
-            },
-        )
-        return response.json()
-    
+        try:
+            response = requests.post(
+                f"{runner_url}/",
+                files={
+                    "file": ("submissionRECEIVED.tar", sub_tar),
+                    "cflags": (None, activity_compilation_flags),
+                    "lang": (None, lang),
+                    "test_mode": (None, test_mode),
+                },
+                timeout=RUNNER_TIMEOUT,
+            )
+            return response.json()
+        except requests.RequestException as e:  # also an answer that isn't JSON
+            raise RunnerCrashed(f"The runner did not answer: {e}") from e
+
+
+def post_error_result(submission_id, message):
+    """The final result of a submission that could not be graded, so the student isn't left waiting."""
+    __post_exec_log(submission_id, {
+        "tests_execution_result_status": "ERROR",
+        "tests_execution_stage": "unknown",
+        "tests_execution_exit_message": message,
+        "tests_execution_stderr": "",
+        "tests_execution_stdout": "",
+    })
+
 
 def __post_exec_log(submission_id, execution_results):
     logger.info(f"Posting execution log for submission {submission_id}")
     response = requests.post(
         f"{URL_RPL_BACKEND}/api/v3/submissions/{submission_id}/execLog",
         json=execution_results,
-        headers={"Authorization": f"Bearer {API_KEY}"}
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        timeout=API_TIMEOUT
     )
     if response.status_code == 409:
         # Another delivery of this job saved its result first; that one stands.

@@ -11,6 +11,8 @@ Pure logic tests that mock all subprocess and Docker calls.
 | `test_executor.py` | `parse_student_only_outputs_from_runs`, `get_custom_unit_test_results_json`, `sanitize_rust_stderr`, `get_unit_test_results`, Go/Rust parsers, Flask `/health` endpoint |
 | `test_lint.py` | Lint phase: verifies `CRunner` invokes `cppcheck`, `PythonRunner` invokes `pylint` |
 | `test_receiver.py` | Tar building per language, HTTP calls (get metadata, update status, post exec log), full flow |
+| `test_celery_app.py` | When a submission is tried again, and the result it gets when that doesn't help |
+| `test_limits.py` | Time, memory and output limits of a student's program (the memory ones need Linux, so CI also runs it in the image) |
 | `test_prewarmer.py` | Container pool lifecycle (create, pause, unpause, refill, cleanup) |
 
 Run with:
