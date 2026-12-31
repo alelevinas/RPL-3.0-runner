@@ -56,7 +56,11 @@ COPY ["go.mod", "go.sum", "/"]
 # every runner then downloaded them from the internet on its first Go unit-test submission
 # (about 20 s, and grading needed outbound internet). /go is handed to the runner user below.
 # Then compile an example the way a submission is compiled (go_Makefile), which leaves everything a
-# usual exercise needs in Go's build cache. go_cache.py keeps those files from being cleaned up.
+# usual exercise needs in Go's build cache.
+# Submissions can add to that cache (1777: anybody can create files, only their owner can delete them)
+# but not change what is in it. Go can't either: about once a day it deletes what nobody used in 5 days,
+# and in a runner older than that the next build had to compile testify again and timed out. Without
+# trim.txt here, Go can write its own.
 COPY ["go_warmup/", "/tmp/go_warmup/"]
 RUN cd / && \
     go mod download && \
@@ -66,19 +70,19 @@ RUN cd / && \
     go build -o main && \
     go test -c -o main && \
     cd / && rm -r /tmp/go_warmup && \
-    find "$GOCACHE" -type f ! -name trim.txt > /go_cache_files.txt
+    rm -f "$GOCACHE/trim.txt" && \
+    find "$GOCACHE" -type d -exec chmod 1777 {} +
 
-# Install Rust for root and make it available to the runner user
-USER runner
+# Rust, in the runner user's home but owned by root, like everything the image needs (see leftovers.py).
 WORKDIR /home/runner
+ENV RUSTUP_HOME=/home/runner/.rustup CARGO_HOME=/home/runner/.cargo
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --default-toolchain=1.88.0 -y
 ENV PATH="/home/runner/.cargo/bin:${PATH}"
 
 RUN /home/runner/.cargo/bin/rustc --version
-RUN curl -LsSf https://get.nexte.st/0.9/linux | tar zxf - -C ${CARGO_HOME:-~/.cargo}/bin
+RUN curl -LsSf https://get.nexte.st/0.9/linux | tar zxf - --no-same-owner -C ${CARGO_HOME}/bin
 
-USER root
 COPY ["nextest.toml", "/"]
 RUN mkdir -p /home/runner/.aux_config_cargo
 # NEEDED HERE TO AVOID PERMANENT UNDETECTABILITY OF RUST PROJECTS
@@ -92,11 +96,12 @@ COPY ["runners/*.py", "parsers/*.py", "*.py", "/"]
 COPY ["makefiles/*_Makefile", "/"]
 COPY shared/ /shared/
 
-RUN chown -R runner:runner /home/runner && \
-    chown -R runner:runner /go
+# What the runner user can write, it owns, and it's deleted after each submission (leftovers.py). Folders
+# that it can write have to be listed there.
+RUN chown root:root /home/runner /home/runner/.[!.]* && chmod 1777 /home/runner
 
 ENV PYTHONUNBUFFERED=TRUE
 USER runner
 
 WORKDIR /home/runner
-ENTRYPOINT ["gunicorn", "--bind", "0.0.0.0:8000", "--chdir", "/", "--timeout", "60", "server:app"]
+ENTRYPOINT ["gunicorn", "--bind", "0.0.0.0:8000", "--chdir", "/", "--timeout", "60", "--no-control-socket", "server:app"]

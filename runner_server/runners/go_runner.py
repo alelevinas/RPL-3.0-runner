@@ -2,7 +2,6 @@ import shutil
 import sys
 from os import listdir
 
-from go_cache import keep_image_cache
 from runner import Runner
 
 
@@ -12,7 +11,6 @@ class GoRunner(Runner):
         super().__init__(path, test_type, stdout, stderr)
 
     def generate_files(self):
-        keep_image_cache()
         shutil.copy("/go_Makefile", self.path + "/Makefile")
         print(listdir("/"))
         shutil.copy("/go.mod", self.path)

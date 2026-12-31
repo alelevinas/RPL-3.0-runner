@@ -1,39 +1,68 @@
-import pytest
+import io
+import json
 import os
 import subprocess
 import tarfile
 from unittest.mock import patch
+
+import pytest
+
 from c_runner import CRunner
 from executor import process
 from python_runner import PythonRunner
 
-class TestLinting:
-    @patch("runner.Runner.exec_cmd")
-    @patch("subprocess.Popen")
-    def test_c_runner_lint_calls_cppcheck(self, mock_popen, mock_exec_cmd):
-        
-        runner = CRunner("/tmp/test", "unit_test")
-        runner.lint()
-        
-        # Verify cppcheck was called
-        args, kwargs = mock_popen.call_args
-        assert "cppcheck" in args[0]
-        assert "--enable=all" in args[0]
+METADATA = json.dumps({"oculto.py": {"display": "hidden"}, "oculto.c": {"display": "hidden"},
+                       "oculto.h": {"display": "hidden"}, "main.c": {"display": "read_write"}})
 
-    @patch("runner.Runner.exec_cmd")
-    @patch("subprocess.Popen")
-    @patch("pathlib.Path.glob")
-    def test_python_runner_lint_calls_pylint(self, mock_glob, mock_popen, mock_exec_cmd):
-        # Setup mocks
-        mock_glob.return_value = ["file1.py"]
-        
-        runner = PythonRunner("/tmp/test", "unit_test")
-        runner.lint()
-        
-        # Verify pylint was called
-        args, kwargs = mock_popen.call_args
-        assert "pylint" in args[0]
-        assert "--enable=E,W,R" in args[0]
+
+class TestLinting:
+    """The report quotes the code and the student sees it, so it can't be about what they can't see."""
+
+    def lint(self, runner_class, tmp_path, files):
+        for name, text in files.items():
+            (tmp_path / name).write_text(text)
+        runner = runner_class(str(tmp_path), "unit_test", io.StringIO(), subprocess.DEVNULL)
+        seen = {}
+
+        def popen(cmd, cwd, **_kwargs):
+            seen.update(cmd=cmd, folder=sorted(os.listdir(cwd)))
+
+        with patch("subprocess.Popen", popen), patch.object(runner_class, "exec_cmd"):
+            runner.lint()
+        return seen
+
+    def test_c(self, tmp_path):
+        seen = self.lint(CRunner, tmp_path, {
+            "main.c": "", "tad.h": "", "oculto.c": "", "oculto.h": "", "unit_test.c": "", "files_metadata": METADATA})
+        assert seen["cmd"][:2] == ["cppcheck", "--enable=all"]
+        assert [arg for arg in seen["cmd"][1:] if not arg.startswith("--")] == ["main.c"]
+        assert "--suppress=*:oculto.h" in seen["cmd"]
+        assert "unit_test.c" not in seen["folder"]
+
+    def test_python(self, tmp_path):
+        seen = self.lint(PythonRunner, tmp_path, {
+            "assignment_main.py": "", "otro.py": "", "oculto.py": "", "unit_test.py": "", "custom_IO_main.py": "",
+            "unit_test_wrapper.py": "", "files_metadata": METADATA, "pylintrc": "", "setup.cfg": ""})
+        assert seen["cmd"][0] == "pylint"
+        assert seen["cmd"][-2:] == ["assignment_main.py", "otro.py"]
+        # The hidden file is there because the others can import it, but pylint isn't asked about it.
+        assert seen["folder"] == ["assignment_main.py", "oculto.py", "otro.py"]
+
+    def test_a_students_pylint_configuration_is_not_used(self, tmp_path):
+        """It can run code, and that code could print the tests."""
+        seen = self.lint(PythonRunner, tmp_path, {"assignment_main.py": "", "pylintrc": "", "pyproject.toml": ""})
+        assert "--rcfile=/dev/null" in seen["cmd"]
+        assert seen["folder"] == ["assignment_main.py"]
+
+    @pytest.mark.parametrize("metadata", [None, "no es json", "[]", "{}"])
+    def test_without_metadata_nothing_is_hidden(self, tmp_path, metadata):
+        files = {"assignment_main.py": "", "oculto.py": ""}
+        if metadata is not None:
+            files["files_metadata"] = metadata
+        assert self.lint(PythonRunner, tmp_path, files)["cmd"][-2:] == ["assignment_main.py", "oculto.py"]
+
+    def test_nothing_to_look_at(self, tmp_path):
+        assert self.lint(CRunner, tmp_path, {"unit_test.c": ""}) == {}
 
 
 class TestLintReportAndProgramOutput:

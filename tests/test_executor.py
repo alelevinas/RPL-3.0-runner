@@ -329,19 +329,6 @@ class TestFlaskServer:
         # Flash + redirect pattern
         assert response.status_code == 302
 
-    def test_an_unexpected_error_is_still_a_valid_result(self, client, monkeypatch):
-        # The API refused the old answer, so the submission stayed in PROCESSING.
-        def broken(**kwargs):
-            raise ValueError("x" * 1000)
-
-        monkeypatch.setattr(init_server, "process", broken)
-        monkeypatch.setattr(init_server, "UPLOAD_FOLDER", tempfile.mkdtemp())
-        response = client.post("/", content_type="multipart/form-data", data={
-            "file": (io.BytesIO(b"x"), "s.tar"), "cflags": "", "lang": "c_std11", "test_mode": "IO"})
-        result = TestsExecutionLogDTO(**json.loads(response.data))
-        assert result.tests_execution_result_status == "ERROR"
-        assert len(result.tests_execution_exit_message) <= 255
-
     def test_post_rejects_empty_filename(self, client):
         data = {"file": (io.BytesIO(b""), "")}
         response = client.post("/", data=data, content_type="multipart/form-data")

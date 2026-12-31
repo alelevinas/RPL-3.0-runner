@@ -37,6 +37,11 @@ class RunnerCrashed(Exception):
     """The runner got the submission and never answered: it was killed, or it hung."""
 
 
+class RunnerFailed(Exception):
+    """The runner answered that it couldn't grade the submission, by no fault of the program: a full
+    disk, no processes left. Nothing to tell the student yet, so it's tried again."""
+
+
 # How long to wait for the runner to be ready. On GKE it starts together with the worker and takes
 # longer, and it restarts when a program uses up its memory.
 RUNNER_READY_TIMEOUT = 300
@@ -222,9 +227,12 @@ def __post_to_runner(submission_tar_path, activity_compilation_flags, lang, test
                 },
                 timeout=RUNNER_TIMEOUT,
             )
-            return response.json()
+            answer = response.json()
         except requests.RequestException as e:  # also an answer that isn't JSON
             raise RunnerCrashed(f"The runner did not answer: {e}") from e
+        if response.status_code != 200:
+            raise RunnerFailed(f"The runner could not grade it: {answer}")
+        return answer
 
 
 def post_error_result(submission_id, message):

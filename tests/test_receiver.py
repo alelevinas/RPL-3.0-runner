@@ -234,6 +234,15 @@ class TestPostToRunner:
             _post_to_runner(str(tar), "", "c_std11", "IO", "http://localhost:8000")
 
 
+    @patch("receiver.requests.post")
+    def test_a_failure_of_the_runner_is_not_a_result(self, mock_post, tmp_path):
+        tar = tmp_path / "s.tar"
+        tar.write_bytes(b"x")
+        mock_post.return_value = MagicMock(status_code=500, json=lambda: {"grader_error": "No space left on device"})
+        with pytest.raises(receiver.RunnerFailed):
+            _post_to_runner(str(tar), "", "c_std11", "IO", "http://localhost:8000")
+
+
 class TestWaitForRunner:
     @patch("receiver.time.sleep")
     @patch("receiver.requests.get")

@@ -1,13 +1,7 @@
 import os
 import re
-import time
-
-import pytest
-
-import go_cache
 
 RUNNER_SERVER = os.path.join(os.path.dirname(__file__), "..", "runner_server")
-DAY = 24 * 60 * 60
 
 
 def _read(name):
@@ -35,43 +29,11 @@ def test_image_compiles_a_go_unit_test_while_it_is_built():
     """Otherwise the first Go submission of each runner compiles testify itself and times out."""
     dockerfile = _read("Dockerfile")
     assert "go test -c" in dockerfile
-    assert go_cache.IMAGE_FILES_LIST in dockerfile
     for package in ("testify/assert", "testify/require"):
         assert package in _read("go_warmup/unit_test.go")
 
 
-@pytest.fixture
-def cache(tmp_path):
-    """A cache with one file from the image and one a submission left, both 10 days old."""
-    old = time.time() - 10 * DAY
-    for name in ("from-image", "from-submission"):
-        (tmp_path / name).write_text("x")
-        os.utime(tmp_path / name, (old, old))
-    files_list = tmp_path / "list.txt"
-    files_list.write_text(f"{tmp_path}/from-image\n{tmp_path}/no-longer-there\n")
-    return tmp_path, str(files_list)
-
-
-def _age(path):
-    return time.time() - path.stat().st_mtime
-
-
-@pytest.mark.parametrize("last_cleanup", [None, "not a number", 2 * DAY])
-def test_image_files_are_kept_when_go_is_about_to_clean(cache, last_cleanup):
-    path, files_list = cache
-    if last_cleanup is not None:
-        value = last_cleanup if isinstance(last_cleanup, str) else str(int(time.time() - last_cleanup))
-        (path / "trim.txt").write_text(value)
-    assert go_cache.keep_image_cache(str(path), files_list) == 1
-    assert _age(path / "from-image") < 60
-    assert _age(path / "from-submission") > 9 * DAY
-
-
-def test_nothing_is_marked_when_go_cleaned_recently(cache):
-    path, files_list = cache
-    (path / "trim.txt").write_text(str(int(time.time() - 3600)))
-    assert go_cache.keep_image_cache(str(path), files_list) == 0
-
-
-def test_a_missing_list_is_not_an_error(cache):
-    assert go_cache.keep_image_cache(str(cache[0]), "/no/such/list") == 0
+def test_submissions_cannot_change_the_images_go_cache():
+    """1777 on its folders: a submission, or Go's own daily clean-up, can add files but not delete the
+    image's. Before, in a runner older than five days, Go deleted them and the next build timed out."""
+    assert re.search(r'find "\$GOCACHE" -type d -exec chmod 1777', _read("Dockerfile"))
