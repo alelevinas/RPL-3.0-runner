@@ -49,7 +49,7 @@ RPL-3.0-runner/
 
 ```bash
 python3.13 -m venv venv && venv/bin/pip install -r requirements.txt     # once
-venv/bin/python -m pytest -m "not integration"                          # 116 tests in December 2026, seconds
+venv/bin/python -m pytest -m "not integration"                          # 121 tests in December 2026, seconds
 ```
 
 If tests fail to load with `No module named 'flask'` or `'docker'`, you are using another Python.
@@ -87,6 +87,8 @@ normal one afterwards: it has to pass too. More is in [TESTING.md](TESTING.md).
   When grading itself fails, `celery_app.py` tries again and then saves an error as the result.
 - A student's program gets 200 MB less than the container, up to 600 MB (`runners/limits.py`). If the
   container itself runs out, the kernel kills the runner and that submission's result is lost.
+- The static analysis (`lint()`) goes after the program's log in the result, in the room that is left. The
+  outputs of IO tests are read from the whole log, never from the shortened text.
 - All the steps of a submission share 50 seconds (`TOTAL_TIMEOUT`), because gunicorn drops it at 60. IO
   tests run one at a time.
 - Start commands with `Runner.start()` and wait for them with `exec_cmd()`: that's what applies the limits
