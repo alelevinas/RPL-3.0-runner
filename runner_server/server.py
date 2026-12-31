@@ -3,7 +3,9 @@ from flask import Flask, flash, request, redirect, url_for
 from werkzeug.utils import secure_filename
 import json
 
+import limits
 from executor import process
+from leftovers import remove_leftovers
 
 UPLOAD_FOLDER = '/home/runner'
 ALLOWED_EXTENSIONS = {'tar'}
@@ -41,17 +43,12 @@ def upload_file():
         try:
             result = process(lang=lang, test_mode=test_mode, filename=dir, cflags=cflags)
         except Exception as e:
-            # A result the API accepts: with any other, the submission stays in PROCESSING.
+            # Not a result: the worker tries again, and tells the student if it keeps failing.
             app.logger.exception("Could not grade the submission")
-            result = {
-                "tests_execution_result_status": "ERROR",
-                "tests_execution_stage": "unknown",
-                "tests_execution_exit_message": f"No se pudo corregir la entrega: {e}"[:255],
-                "tests_execution_stderr": "",
-                "tests_execution_stdout": "",
-            }
+            return json.dumps({"grader_error": str(e)}), 500
         finally:
-            os.system(f'rm -r -f {UPLOAD_FOLDER}/*')
+            limits.kill_started()
+            remove_leftovers()
         return json.dumps(result)
 
 

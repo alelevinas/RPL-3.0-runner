@@ -8,6 +8,9 @@ ARCHIVOS_SIN_UNIT_TEST := $(filter-out unit_test.c, $(ARCHIVOS))
 INCLUYE_MAIN := $(shell grep -E '^[[:space:]]*.[[:space:]]*include[[:space:]]*"(\./)?main\.c"' unit_test.c 2>/dev/null)
 ARCHIVOS_PARA_UNIT_TEST := $(if $(INCLUYE_MAIN),$(filter-out main.c, $(ARCHIVOS)),$(ARCHIVOS))
 
+# exit() in the middle of a test: see rpl_exit_guard.c
+EXIT_GUARD := -Wl,--wrap=exit,--wrap=_exit,--wrap=_Exit,--wrap=quick_exit
+
 # Delete source files so students can't read and print test cases
 # @ --> don't print command to stdout
 build: $(ARCHIVOS_SIN_UNIT_TEST:.c=.o)
@@ -31,7 +34,8 @@ unit_test.o: unit_test.c
 # @ --> don't print command to stdout
 build_unit_test: $(ARCHIVOS_PARA_UNIT_TEST:.c=.o)
 	@test ! -f main.o || objcopy --redefine-sym main=__student_main main.o
-	$(CC) ${CFLAGS} -o main $^ ${LDFLAGS} -lcriterion
+	@$(CC) -c /usr/rpl_exit_guard.c -o rpl_exit_guard.o
+	$(CC) ${CFLAGS} -o main $^ rpl_exit_guard.o ${EXIT_GUARD} ${LDFLAGS} -lcriterion
 	@rm ${ARCHIVOS}
 
 run_unit_test:

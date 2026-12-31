@@ -1,9 +1,13 @@
 import io
+import json
 import os
 import selectors
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import limits
@@ -19,6 +23,17 @@ class TimeOutError(RunnerError):
     def __init__(self, stage, message):
         super().__init__(stage, message)
 
+class GraderError(Exception):
+    """The server couldn't do its part (a full disk, no processes left). It says nothing about the student's
+    program, so it isn't a result: the worker tries again."""
+
+# What the compilers print when it's the server that has a problem.
+SERVER_PROBLEMS = [b"No space left on device", b"Resource temporarily unavailable"]
+# With less than this, not even that message can be written.
+MIN_FREE_DISK = 20 * limits.MB
+# Never part of the static analysis: the tests, and the runner's own files.
+NOT_THE_STUDENTS = {"unit_test", "unit_test_wrapper", "custom_IO_main"}
+
 class Runner:
     """
     Base clase with the necessary steps to prepare, build and run an assignment
@@ -29,7 +44,7 @@ class Runner:
     RUN_TIMEOUT = 20
     # For all the steps together. gunicorn (Dockerfile) drops a submission at 60 seconds, without a result.
     TOTAL_TIMEOUT = 50
-    MEMORY_CHECK_INTERVAL = 0.1
+    CHECK_INTERVAL = 0.1
     MAX_OUTPUT = 1024 * 1024  # the result keeps less: see executor.py
 
     def __init__(self, path, test_type, stdout=sys.stdout, stderr=sys.stderr):
@@ -45,6 +60,7 @@ class Runner:
         self.lint_report = ""
         self.deadline = time.monotonic() + self.TOTAL_TIMEOUT
         self.memory_limit = limits.program_memory_limit()
+        limits.adopt_orphans()
 
     def process(self):
         """
@@ -83,6 +99,30 @@ class Runner:
         """
         pass
 
+    def hidden_files(self):
+        """Names of the files that the teacher hid from the students."""
+        try:
+            with open(os.path.join(self.path, "files_metadata"), encoding="utf-8") as f:
+                return {name for name, options in json.load(f).items() if options.get("display") == "hidden"}
+        except (OSError, ValueError, AttributeError):
+            return set()  # older activities have no metadata
+
+    @contextmanager
+    def files_to_lint(self, *extensions):
+        """
+        A folder with a copy of the code, and the names in it that the student can see. The report quotes
+        the code, so the tests aren't even there. The hidden files are, because the others can use them,
+        but don't report on them. Only code is copied: pylint runs what a pylintrc tells it to.
+        """
+        with tempfile.TemporaryDirectory(prefix="lint.", ignore_cleanup_errors=True) as folder:
+            names = []
+            for file in sorted(Path(self.path).iterdir()):
+                if file.suffix in extensions and file.stem not in NOT_THE_STUDENTS and file.is_file():
+                    shutil.copy(file, folder)
+                    names.append(file.name)
+            hidden = self.hidden_files()
+            yield folder, [name for name in names if name not in hidden]
+
     def remaining_time(self, timeout):
         """The step's own limit, or what's left for the whole submission when that's less."""
         return min(timeout, max(0, self.deadline - time.monotonic()))
@@ -105,11 +145,16 @@ class Runner:
             self.logger.info(f"end_{self.stage}")
             return output
 
-        self.log("TIMEOUT" if problem == "TIMEOUT" else "MEMORY LIMIT")
+        self.log({"TIMEOUT": "TIMEOUT", "MEMORY": "MEMORY LIMIT", "PROCESSES": "PROCESS LIMIT"}[problem])
         if output:
             self.log(output)
         if problem == "TIMEOUT":
             raise TimeOutError(self.stage, f"Error en {cmd_name}. TIMEOUT")
+        if problem == "PROCESSES":
+            raise RunnerError(
+                self.stage,
+                f"Error en {cmd_name}. El programa creó demasiados procesos (el máximo es {limits.MAX_PROCESSES}).",
+            )
         raise RunnerError(
             self.stage,
             f"Error en {cmd_name}. El programa usó demasiada memoria "
@@ -117,17 +162,25 @@ class Runner:
             "o un ciclo que no termina.",
         )
 
+    def _limit_exceeded(self, process):
+        """"PROCESSES", "MEMORY" or None."""
+        processes, memory = limits.in_use(process.pid)
+        if processes > limits.MAX_PROCESSES:
+            return "PROCESSES"
+        return "MEMORY" if memory > self.memory_limit else None
+
     def _wait_for(self, process, timeout):
         """
         Reads the output until the program closes it, and stops the program if it takes too long or
-        uses too much memory. Returns the output and None, "TIMEOUT" or "MEMORY".
+        uses too much memory or too many processes. Returns the output and None, "TIMEOUT", "MEMORY" or
+        "PROCESSES".
         Only the start of the output is kept: a program that prints forever used to fill the memory of
         this server.
         """
         deadline = time.monotonic() + timeout
         output = bytearray()
         problem = None
-        next_memory_check = 0
+        next_check = 0
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ)
@@ -137,12 +190,12 @@ class Runner:
                         # Ended, but it left something running that keeps the output open.
                         problem = None if process.poll() is not None else "TIMEOUT"
                         break
-                    if now >= next_memory_check:
-                        if limits.session_memory(process.pid) > self.memory_limit:
-                            problem = "MEMORY"
+                    if now >= next_check:
+                        problem = self._limit_exceeded(process)
+                        if problem:
                             break
-                        next_memory_check = now + self.MEMORY_CHECK_INTERVAL
-                    if not selector.select(min(self.MEMORY_CHECK_INTERVAL, deadline - now)):
+                        next_check = now + self.CHECK_INTERVAL
+                    if not selector.select(min(self.CHECK_INTERVAL, deadline - now)):
                         continue
                     data = os.read(process.stdout.fileno(), 65536)
                     if not data:
@@ -152,13 +205,12 @@ class Runner:
             while problem is None and process.poll() is None:
                 if time.monotonic() >= deadline:
                     problem = "TIMEOUT"
-                elif limits.session_memory(process.pid) > self.memory_limit:
-                    problem = "MEMORY"
                 else:
+                    problem = self._limit_exceeded(process)
                     time.sleep(0.02)
         finally:
             # Also after a normal end: whatever it left running would slow down the next submission.
-            limits.kill_session(process.pid)
+            limits.kill_started(process.pid)
             process.wait()
             process.stdout.close()
         return bytes(output), problem
@@ -176,6 +228,18 @@ class Runner:
             preexec_fn=limits.limit_process if limited else None,
         )
 
+    def raise_if_the_server_failed(self, output):
+        """After a failed build: is it the code, or this server?"""
+        try:
+            output = output + os.pread(self.stderr.fileno(), 65536, 0)
+        except (AttributeError, OSError, ValueError):
+            pass  # not a file, in some tests
+        if shutil.disk_usage(self.path).free < MIN_FREE_DISK:
+            raise GraderError(f"{self.stage}: the disk is full")
+        for problem in SERVER_PROBLEMS:
+            if problem in output:
+                raise GraderError(f"{self.stage}: {problem.decode()}")
+
     def build_student_files(self):
         """Compiles the student's files alone, so that their errors aren't mixed with the tests'."""
         process = self.start(["make", "-k", "build_pre_unit_test"])
@@ -183,9 +247,10 @@ class Runner:
         self.log(output.decode("utf-8", "replace").rstrip())
         if problem == "TIMEOUT":
             raise TimeOutError(self.stage, "Error de compilación. TIMEOUT")
-        if problem == "MEMORY":
-            raise RunnerError(self.stage, "Error de compilación. Se usó demasiada memoria")
+        if problem:
+            raise RunnerError(self.stage, "Error de compilación. Se usó demasiada memoria o demasiados procesos")
         if process.returncode != 0:
+            self.raise_if_the_server_failed(output)
             self.my_print(f"BUILD ERROR: error_code --> {process.returncode}")
             raise RunnerError(self.stage, f"Error de compilación. Codigo Error {process.returncode}")
 
@@ -198,10 +263,11 @@ class Runner:
         self.stage = "BUILD"
         self.logger.info("Build Started")
         build_cmd = self.build_cmd()
-        self.exec_cmd(build_cmd, self.BUILD_TIMEOUT)
+        output = self.exec_cmd(build_cmd, self.BUILD_TIMEOUT)
 
         cmd_name, cmd_cmd = build_cmd
         if cmd_cmd.returncode != 0:
+            self.raise_if_the_server_failed(output.encode())
             self.my_print(f"BUILD ERROR: error_code --> {cmd_cmd.returncode}")
             raise RunnerError(
                 self.stage, f"Error en {cmd_name}. Codigo Error {cmd_cmd.returncode}"

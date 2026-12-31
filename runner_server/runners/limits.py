@@ -5,6 +5,7 @@ kernel kills the whole container, the submission gets no result and the next one
 So a program gets less than that: RLIMIT_DATA makes its allocations fail at the limit, and the sum over
 all of its processes is watched while it runs."""
 
+import ctypes
 import os
 import resource
 import signal
@@ -17,6 +18,11 @@ RESERVED_FOR_SERVER = 200 * MB
 MAX_PROGRAM_MEMORY = 600 * MB
 MIN_PROGRAM_MEMORY = 128 * MB
 MAX_FILE_SIZE = 100 * MB
+# They are counted, like the memory. Not with RLIMIT_NPROC: it counts those of the same user in every
+# container of the computer, so one program would make the others fail.
+MAX_PROCESSES = 100
+KILL_TIMEOUT = 10  # seconds
+PR_SET_CHILD_SUBREAPER = 36  # from <sys/prctl.h>
 MEMORY_LIMIT_FILES = [
     "/sys/fs/cgroup/memory.max",  # cgroup v2
     "/sys/fs/cgroup/memory/memory.limit_in_bytes",  # cgroup v1
@@ -42,32 +48,54 @@ def limit_process():
     memory = program_memory_limit()
     resource.setrlimit(resource.RLIMIT_DATA, (memory, memory))
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE_SIZE, MAX_FILE_SIZE))
+    os.nice(19)  # the server has to be able to stop it, with the little CPU there is
 
 
-def _session_pids(session_id):
-    """Every process started by the one that leads this session, also those in other process groups
-    (cargo-nextest puts each test in its own)."""
-    pids = []
+def adopt_orphans():
+    """Makes this process the parent of those whose own parent ends, so that everything a program starts can
+    be found, counted and stopped, also in other sessions."""
+    if sys.platform.startswith("linux"):
+        ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+
+
+def _started_pids(session_id=None, zombies=False):
+    """Every process started by the one that leads this session: those still in it, and all the other
+    descendants of this server, which grades one submission at a time. With `zombies`, those that ended
+    and are waiting for this process to collect them."""
+    children, found = {}, set()
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
         try:
             with open(f"/proc/{name}/stat") as f:
                 # pid (command) state ppid pgrp session ...; the command can have spaces and ")".
-                fields = f.read().rpartition(")")[2].split()
+                state, parent, _, session = f.read().rpartition(")")[2].split()[:4]
         except OSError:
             continue  # it ended meanwhile
-        if int(fields[3]) == session_id and fields[0] != "Z":
-            pids.append(int(name))
-    return pids
+        children.setdefault(int(parent), []).append((int(name), state))
+        if int(session) == session_id and state != "Z":
+            found.add(int(name))
+    if zombies:
+        return [pid for pid, state in children.get(os.getpid(), []) if state == "Z" and pid != session_id]
+    pending = [os.getpid()]
+    while pending:
+        for pid, state in children.get(pending.pop(), []):
+            pending.append(pid)
+            if state != "Z":
+                found.add(pid)
+    return sorted(found - {os.getpid()})
 
 
-def session_memory(session_id):
-    """Bytes in use by the session's processes, without counting the libraries they share."""
+def in_use(session_id):
+    """How many processes the program has running, and their memory in bytes, without counting the
+    libraries they share."""
     if not os.path.isdir("/proc"):
-        return 0
+        return 0, 0
     total = 0
-    for pid in _session_pids(session_id):
+    pids = _started_pids(session_id)
+    if len(pids) > MAX_PROCESSES:
+        return len(pids), 0  # enough to stop it: don't lose time
+    for pid in pids:
         try:
             with open(f"/proc/{pid}/status") as f:
                 for line in f:
@@ -75,25 +103,34 @@ def session_memory(session_id):
                         total += int(line.split()[1]) * 1024
         except OSError:
             continue
-    return total
+    return len(pids), total
 
 
-def kill_session(session_id):
-    """Kill everything the program started. A program can start processes while they're being killed,
-    so look again until there are none."""
+def kill_started(session_id=None):
+    """Kill everything the program started (or, without a session, everything this server did). A program can start processes while they're being killed, so
+    they are all stopped first, and look again until there are none."""
     if not os.path.isdir("/proc"):
-        try:
-            os.killpg(session_id, signal.SIGKILL)
-        except OSError:
-            pass
-        return
-    for _ in range(50):
-        pids = _session_pids(session_id)
-        if not pids:
-            return
-        for pid in pids:
+        if session_id:
             try:
-                os.kill(pid, signal.SIGKILL)
+                os.killpg(session_id, signal.SIGKILL)
             except OSError:
                 pass
+        return
+    deadline = time.monotonic() + KILL_TIMEOUT
+    while time.monotonic() < deadline:
+        pids = _started_pids(session_id)
+        if not pids:
+            break
+        for sent in (signal.SIGSTOP, signal.SIGKILL):
+            for pid in pids:
+                try:
+                    os.kill(pid, sent)
+                except OSError:
+                    pass
         time.sleep(0.02)
+    # Collect the adopted ones. The program itself is left for its Popen.
+    for pid in _started_pids(session_id, zombies=True):
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except OSError:
+            pass

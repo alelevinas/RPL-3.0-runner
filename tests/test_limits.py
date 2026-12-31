@@ -8,7 +8,7 @@ import time
 import pytest
 
 import limits
-from runner import Runner, RunnerError, TimeOutError
+from runner import GraderError, Runner, RunnerError, TimeOutError
 
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs Linux's /proc")
 
@@ -81,6 +81,69 @@ def test_too_much_memory_between_all_the_processes(runner):
     code = "import os, time\nfor _ in range(3): os.fork()\nx = bytearray(b'1') * (40 * 1024 * 1024)\ntime.sleep(20)"
     with pytest.raises(RunnerError, match="demasiada memoria"):
         runner.exec_cmd(start(runner, code), 15)
+
+
+def is_running(pid):
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return state != "" and not state.startswith("Z")
+
+
+@linux
+def test_a_program_that_detaches_itself_is_stopped_too(runner):
+    code = """
+import os, sys, time
+if os.fork() == 0:
+    os.setsid()
+    if os.fork() == 0:
+        print(os.getpid(), flush=True)
+        os.close(1)
+        time.sleep(60)
+    os._exit(0)
+time.sleep(0.5)"""
+    pid = runner.exec_cmd(start(runner, code), 10)
+    assert pid.isdigit()
+    assert not is_running(pid)
+
+
+@linux
+def test_the_memory_of_a_detached_program_counts(runner):
+    runner.memory_limit = 100 * limits.MB
+    code = "import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', " \
+           "'import time; x = bytearray(b\"1\") * (200 * 1024 * 1024); time.sleep(20)'], start_new_session=True)\ntime.sleep(20)"
+    with pytest.raises(RunnerError, match="demasiada memoria"):
+        runner.exec_cmd(start(runner, code), 15)
+
+
+@linux
+def test_too_many_processes(runner):
+    code = "import os, time\nos.setsid() if os.getsid(0) != os.getpid() else None\n" \
+           "while True:\n    if os.fork() == 0: time.sleep(20)\n    time.sleep(0.005)"
+    with pytest.raises(RunnerError, match="demasiados procesos"):
+        runner.exec_cmd(start(runner, code, limited=True), 15)
+    assert limits.in_use(-1)[0] == 0
+
+
+@pytest.mark.parametrize("message", ["fatal error: main.o: No space left on device",
+                                     "make: fork: Resource temporarily unavailable"])
+def test_a_failed_build_can_be_the_servers_fault(tmp_path, message):
+    with open(tmp_path / "stderr", "w+") as stderr:
+        runner = Runner(str(tmp_path), "IO", io.StringIO(), stderr)
+        runner.build_cmd = lambda: ("Building", runner.start(["sh", "-c", f"echo '{message}' >&2; exit 2"]))
+        with pytest.raises(GraderError):
+            runner.build()
+
+
+def test_a_failed_build_is_usually_the_codes_fault(runner):
+    runner.build_cmd = lambda: ("Building", runner.start(["sh", "-c", "echo error: expected expression; exit 2"]))
+    with pytest.raises(RunnerError, match="Codigo Error 2"):
+        runner.build()
+
+
+def test_a_full_disk_is_the_servers_fault(runner, monkeypatch):
+    monkeypatch.setattr("shutil.disk_usage", lambda _path: type("Usage", (), {"free": 4096}))
+    runner.build_cmd = lambda: ("Building", runner.start(["false"]))
+    with pytest.raises(GraderError):
+        runner.build()
 
 
 @pytest.mark.parametrize("container_limit, expected", [

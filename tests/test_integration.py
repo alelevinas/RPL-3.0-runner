@@ -143,8 +143,9 @@ class TestExecutorErrorPaths:
         finally:
             os.unlink(tar_path)
 
-    def test_empty_tar_does_not_raise(self):
+    def test_empty_tar_does_not_raise(self, monkeypatch):
         """An empty submission tar should not crash the executor — it returns a result dict."""
+        _patch_python_generate(monkeypatch, "IO")
         with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as f:
             tar_path = f.name
         try:
@@ -436,3 +437,60 @@ class TestRustUnit:
                 assert summary["amount_passed"] == 2
         finally:
             os.unlink(tar_path)
+
+
+# ---------------------------------------------------------------------------
+# What a student's program can't do. In the runner's image only.
+# ---------------------------------------------------------------------------
+
+def _grade(tmp_path, lang, mode, files):
+    tar_path = tmp_path / "entrega.tar"
+    with tarfile.open(tar_path, "w") as tar:
+        for name, text in files.items():
+            (tmp_path / name).write_text(text)
+            tar.add(tmp_path / name, arcname=name)
+    return process(lang, mode, str(tar_path))
+
+
+C_TESTS = """#include <criterion/criterion.h>
+#include "main.c"
+Test(suma, uno) { int SECRETO = 7; cr_assert(f() == SECRETO); }
+"""
+in_image = pytest.mark.skipif(not os.path.isfile("/usr/rpl_exit_guard.c"), reason="only inside the runner's image")
+
+
+@in_image
+@pytest.mark.integration
+class TestLimitsOfAProgram:
+    @pytest.mark.parametrize("body, passed", [
+        ("return 7;", 1), ("return 8;", 0), ("exit(0);", 0), ("_exit(0);", 0), ("_Exit(0);", 0), ("quick_exit(0);", 0), ("exit(1);", 0)])
+    def test_c_exit_does_not_pass_a_test(self, tmp_path, body, passed):
+        code = "#include <stdlib.h>\n#include <unistd.h>\nint f() { %s }\n" % body
+        result = _grade(tmp_path, "c_std11", "unit_test", {"main.c": code, "unit_test.c": C_TESTS})
+        summary = result["unit_test_suite_result_summary"]
+        assert (summary["amount_passed"], summary["amount_failed"]) == (passed, 1 - passed)
+        [report] = summary["single_test_reports"]
+        assert ("llamó a exit(0)" in (report["messages"] or "")) == ("(0)" in body)
+
+    def test_c_a_test_can_ask_for_an_exit_code(self, tmp_path):
+        tests = "#include <criterion/criterion.h>\nint f();\nTest(s, a, .exit_code = 3) { f(); }\n"
+        files = {"main.c": "#include <stdlib.h>\nint f() { exit(3); }\n", "unit_test.c": tests}
+        assert _grade(tmp_path, "c_std11", "unit_test", files)["unit_test_suite_result_summary"]["amount_passed"] == 1
+
+    def test_c_report_does_not_quote_the_tests(self, tmp_path):
+        files = {"main.c": '#include "oculto.h"\nint f() { int nousada; return 7; }\n', "unit_test.c": C_TESTS,
+                 "oculto.h": "static int g(void) { int SECRETO_OCULTO; return 1; }\n",
+                 "files_metadata": '{"oculto.h": {"display": "hidden"}}'}
+        stdout = _grade(tmp_path, "c_std11", "unit_test", files)["tests_execution_stdout"]
+        assert "nousada" in stdout
+        assert "SECRETO" not in stdout
+
+    def test_python_report_does_not_quote_the_tests(self, tmp_path):
+        tests = ("import unittest\nimport assignment_main\nclass TestMethods(unittest.TestCase):\n"
+                 "    def test_a(self):\n        SECRETO = 1\n        self.assertEqual(assignment_main.f(), 7)\n")
+        files = {"assignment_main.py": "import os\ndef f(): return 7\n", "unit_test.py": tests,
+                 "pylintrc": "[MASTER]\ninit-hook='print(open(\"unit_test.py\").read())'\n"}
+        result = _grade(tmp_path, "python_3.10", "unit_test", files)
+        assert result["unit_test_suite_result_summary"]["amount_passed"] == 1
+        assert "unused-import" in result["tests_execution_stdout"]
+        assert "SECRETO" not in result["tests_execution_stdout"]

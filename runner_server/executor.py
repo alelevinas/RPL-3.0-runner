@@ -121,10 +121,7 @@ def process(lang, test_mode, filename, cflags=""):
                 result_data["tests_execution_stage"] = e.stage
                 result_data["tests_execution_exit_message"] = e.message
                 LOG.error("HUBO ERRORES: {message} en la etapa de {stage}".format(message=e.message, stage=e.stage))
-            except Exception as e:
-                result_data["tests_execution_result_status"] = TestsExecutionResultStatus.ERROR
-                result_data["tests_execution_stage"] = "unknown"
-                result_data["tests_execution_exit_message"] = str(e)
+            # Any other error is the server's, not the student's: it goes up to server.py.
 
             my_stdout.seek(0)
             my_stderr.seek(0)

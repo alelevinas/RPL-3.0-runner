@@ -40,7 +40,7 @@ RPL-3.0-runner/
 │   └── shared/            Pydantic DTOs + enums (synced from workspace shared/)
 └── tests/
     ├── test_executor.py, test_lint.py, test_receiver.py, test_prewarmer.py
-    ├── test_celery_app.py, test_limits.py
+    ├── test_celery_app.py, test_limits.py, test_server.py, test_leftovers.py
     ├── test_integration.py   Layer 2: executor.process() per language × test type
     └── fixtures/             Source code fixtures used by integration tests
 ```
@@ -49,7 +49,7 @@ RPL-3.0-runner/
 
 ```bash
 python3.13 -m venv venv && venv/bin/pip install -r requirements.txt     # once
-venv/bin/python -m pytest -m "not integration"                          # 121 tests in December 2026, seconds
+venv/bin/python -m pytest -m "not integration"                          # 136 tests in December 2026, seconds
 ```
 
 If tests fail to load with `No module named 'flask'` or `'docker'`, you are using another Python.
@@ -60,10 +60,10 @@ computers they prove little. Run them inside the runner's image, as CI does:
 ```bash
 docker build --platform linux/amd64 -t rpl-runner ./runner_server
 docker run --rm --platform linux/amd64 --entrypoint bash -v "$PWD:/workspace:ro" -w /workspace rpl-runner \
-  -c "pip3 install -q --break-system-packages pytest pytest-mock && python3 -m pytest tests/test_integration.py tests/test_limits.py -p no:cacheprovider"
+  -c "pip3 install -q --break-system-packages pytest pytest-mock && python3 -m pytest tests/test_integration.py tests/test_limits.py tests/test_leftovers.py -p no:cacheprovider"
 ```
 
-All 30 should pass. To also try the queue, the worker and the APIs, use the workspace repo's `e2e/`
+All 51 should pass. To also try the queue, the worker and the APIs, use the workspace repo's `e2e/`
 folder: `e2e/smoke.py` submits C, Python, Go and Rust.
 
 For any change to how code runs, try six programs: one that passes, one that fails its tests, one that
@@ -79,10 +79,18 @@ normal one afterwards: it has to pass too. More is in [TESTING.md](TESTING.md).
   `c_Makefile`.
 - Go unit-test activities need a `func main()` in their starting files. Rust files are `main.rs`, or
   `lib.rs` for unit tests, and the worker moves them to `src/`. Python always runs `assignment_main.py`.
-- Compiling Go's testify takes about a minute of CPU, so the image comes with it compiled, and
-  `go_cache.py` stops Go from deleting that after five days. When you update Go or testify, or see
-  `Error en Building. TIMEOUT`, try a unit test in a new container with `--cpus 0.3 --memory 800m`. The
-  first one should take under 10 seconds, also when the image is a week old.
+- Compiling Go's testify takes about a minute of CPU, so the image comes with it compiled. When you update
+  Go or testify, or see `Error en Building. TIMEOUT`, try a unit test in a new container with
+  `--cpus 0.3 --memory 800m`. The first one should take under 10 seconds.
+- Submissions run one after the other as the server's own user. What the image needs belongs to root, and
+  whatever that user owns is deleted after each one (`leftovers.py`). A new folder that it can write has to
+  be in `WRITABLE_FOLDERS`; a test in the image checks it.
+- The static analysis is part of what the student sees and quotes the code. `files_to_lint()` leaves out the
+  tests and the hidden files.
+- When it's the server that failed (a full disk, no processes left), raise `GraderError` or let the error go
+  up. The server answers 500 and the worker tries again. A `RunnerError` is the student's result.
+- In C unit tests `exit(0)` is a failed assertion (`libs/c/rpl_exit_guard.c`).
+- Don't limit processes with `RLIMIT_NPROC`: it counts the same user's in every container of the computer.
 - Every submission has to end with a result the API accepts; with any other it stays in "processing".
   When grading itself fails, `celery_app.py` tries again and then saves an error as the result.
 - A student's program gets 200 MB less than the container, up to 600 MB (`runners/limits.py`). If the
