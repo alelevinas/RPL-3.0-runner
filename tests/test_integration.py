@@ -443,13 +443,13 @@ class TestRustUnit:
 # What a student's program can't do. In the runner's image only.
 # ---------------------------------------------------------------------------
 
-def _grade(tmp_path, lang, mode, files):
+def _grade(tmp_path, lang, mode, files, cflags=""):
     tar_path = tmp_path / "entrega.tar"
     with tarfile.open(tar_path, "w") as tar:
         for name, text in files.items():
             (tmp_path / name).write_text(text)
             tar.add(tmp_path / name, arcname=name)
-    return process(lang, mode, str(tar_path))
+    return process(lang, mode, str(tar_path), cflags)
 
 
 C_TESTS = """#include <criterion/criterion.h>
@@ -494,3 +494,36 @@ class TestLimitsOfAProgram:
         assert result["unit_test_suite_result_summary"]["amount_passed"] == 1
         assert "unused-import" in result["tests_execution_stdout"]
         assert "SECRETO" not in result["tests_execution_stdout"]
+
+    @pytest.mark.parametrize("body, passed", [("", 1), ("return 1;", 0)])
+    def test_c_main_without_return(self, tmp_path, body, passed):
+        """main() is the one function that can leave it out. Renamed, it no longer was main() for gcc."""
+        code = "int f(void) { return 7; }\nint main(void) { f(); %s }\n" % body
+        tests = '#include <criterion/criterion.h>\n#include "main.c"\nTest(s, a) { cr_assert(main() == 0); }\n'
+        result = _grade(tmp_path, "c_std11", "unit_test", {"main.c": code, "unit_test.c": tests}, "-Wall -Werror -O2 -std=c99 -lm")
+        assert result["tests_execution_stage"] == "COMPLETE", result
+        assert result["unit_test_suite_result_summary"]["amount_passed"] == passed
+
+    def test_c_another_function_without_return_still_fails(self, tmp_path):
+        files = {"main.c": "int f(void) { }\n", "unit_test.c": C_TESTS}
+        result = _grade(tmp_path, "c_std11", "unit_test", files, "-Wall -Werror -std=c99")
+        assert result["tests_execution_stage"] == "BUILD"
+
+    def test_go_panic_message(self, tmp_path):
+        files = {
+            "main.go": "package main\n\nfunc F(a []int) int { return a[3] }\n\nfunc main() {}\n",
+            "unit_test.go": 'package main\n\nimport "testing"\n\nfunc TestF(t *testing.T) { F([]int{1}) }\n'}
+        [report] = _grade(tmp_path, "go_1.19", "unit_test", files)["unit_test_suite_result_summary"]["single_test_reports"]
+        assert report["status"] == "FAILED"
+        assert "index out of range [3] with length 1" in report["messages"]
+
+    def test_python_libraries_do_not_slow_down_the_report(self, tmp_path):
+        code = ("import os\nimport numpy as np\nimport pandas as pd\n"
+                "from pandas import DataFrame\nfrom numpy.random import default_rng\n\n"
+                "def f(x, l=[]):\n    y = DataFrame(x).groupby('a').agg({'b': np.mean})\n    return pd.concat([y]), np.linalg.norm(x), default_rng\n\n"
+                "print(np.mean([1, 3]))\n")
+        result = _grade(tmp_path, "python_3.10", "IO", {"assignment_main.py": code})
+        assert "2.0" in result["tests_execution_stdout"]
+        report = result["tests_execution_stdout"].split("start_LINT")[1]
+        assert "unused-import" in report and "dangerous-default-value" in report
+        assert "import-error" not in report and "no-member" not in report and "no-name-in-module" not in report

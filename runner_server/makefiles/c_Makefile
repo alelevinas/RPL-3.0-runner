@@ -27,8 +27,11 @@ build_pre_unit_test: $(ARCHIVOS_SIN_UNIT_TEST)
 
 # If the student's code has a main(), rename it: it would replace criterion's, from -lcriterion
 # (object files win over shared libs). Here it can come from an #include, and in main.o from main.c.
+# After compiling, not with -Dmain=...: main() is the only function that can end without a return, and
+# with another name gcc complained.
 unit_test.o: unit_test.c
-	$(CC) ${CFLAGS} -Dmain=__student_main -c unit_test.c -o unit_test.o
+	$(CC) ${CFLAGS} -c unit_test.c -o unit_test.o
+	@objcopy --redefine-sym main=__student_main unit_test.o
 
 # Build with criterion lib and delete source files so students can't read and print test cases
 # @ --> don't print command to stdout

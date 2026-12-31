@@ -15,6 +15,9 @@ METADATA = json.dumps({"oculto.py": {"display": "hidden"}, "oculto.c": {"display
                        "oculto.h": {"display": "hidden"}, "main.c": {"display": "read_write"}})
 
 
+LIBRARIES = {"numpy.py", "pandas.py"}
+
+
 class TestLinting:
     """The report quotes the code and the student sees it, so it can't be about what they can't see."""
 
@@ -46,13 +49,20 @@ class TestLinting:
         assert seen["cmd"][0] == "pylint"
         assert seen["cmd"][-2:] == ["assignment_main.py", "otro.py"]
         # The hidden file is there because the others can import it, but pylint isn't asked about it.
-        assert seen["folder"] == ["assignment_main.py", "oculto.py", "otro.py"]
+        assert [f for f in seen["folder"] if f not in LIBRARIES] == ["assignment_main.py", "oculto.py", "otro.py"]
 
     def test_a_students_pylint_configuration_is_not_used(self, tmp_path):
         """It can run code, and that code could print the tests."""
         seen = self.lint(PythonRunner, tmp_path, {"assignment_main.py": "", "pylintrc": "", "pyproject.toml": ""})
         assert "--rcfile=/dev/null" in seen["cmd"]
-        assert seen["folder"] == ["assignment_main.py"]
+        assert [f for f in seen["folder"] if f not in LIBRARIES] == ["assignment_main.py"]
+
+    def test_the_big_libraries_are_replaced_with_empty_ones(self, tmp_path):
+        """Reading pandas took longer than the time limit."""
+        seen = self.lint(PythonRunner, tmp_path, {"assignment_main.py": "", "numpy.py": "x = 1"})
+        assert LIBRARIES <= set(seen["folder"])
+        assert seen["cmd"][-2:] == ["assignment_main.py", "numpy.py"]
+        assert "--ignored-modules=numpy,pandas" in seen["cmd"]
 
     @pytest.mark.parametrize("metadata", [None, "no es json", "[]", "{}"])
     def test_without_metadata_nothing_is_hidden(self, tmp_path, metadata):
