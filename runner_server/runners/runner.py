@@ -1,3 +1,4 @@
+import io
 import os
 import selectors
 import subprocess
@@ -29,7 +30,7 @@ class Runner:
     # For all the steps together. gunicorn (Dockerfile) drops a submission at 60 seconds, without a result.
     TOTAL_TIMEOUT = 50
     MEMORY_CHECK_INTERVAL = 0.1
-    MAX_OUTPUT = 1024 * 1024  # the result keeps the first 10,000 characters
+    MAX_OUTPUT = 1024 * 1024  # the result keeps less: see executor.py
 
     def __init__(self, path, test_type, stdout=sys.stdout, stderr=sys.stderr):
         """
@@ -41,6 +42,7 @@ class Runner:
         self.stdout = stdout
         self.stderr = stderr
         self.logger = get_logger(stdout)
+        self.lint_report = ""
         self.deadline = time.monotonic() + self.TOTAL_TIMEOUT
         self.memory_limit = limits.program_memory_limit()
 
@@ -53,12 +55,27 @@ class Runner:
         - Run command just executes 'make -k run' and pipes the input files in case it IO tested
         """
         self.generate_files()
+        self.lint_apart()
+        self.build()
+        return self.run()
+
+    def lint_apart(self):
+        """
+        Runs lint() and keeps what it writes in lint_report, not in stdout. The result has room for a
+        limited text, and a long report used to leave no room for the program's output, so correct
+        solutions failed.
+        """
+        stdout = self.stdout
+        self.stdout = io.StringIO()
+        self.logger = get_logger(self.stdout)
         try:
             self.lint()
         except Exception as e:
             self.logger.warning(f"Static analysis failed: {e}")
-        self.build()
-        return self.run()
+        finally:
+            self.lint_report = self.stdout.getvalue()
+            self.stdout = stdout
+            self.logger = get_logger(stdout)
 
     def lint(self):
         """

@@ -31,7 +31,7 @@ spec:
         value: preemptive
       containers:
       - name: runner
-        image: ghcr.io/rpl-3-0/rpl-3.0-runner:latest
+        image: gcr.io/rpl2-fiuba/rpl-3.0-runner:latest
         ports:
           - name: http-runner
             containerPort: 8000
@@ -65,7 +65,7 @@ spec:
           periodSeconds: 30
           timeoutSeconds: 5
       - name: worker
-        image: ghcr.io/rpl-3-0/rpl-3.0-worker:latest
+        image: gcr.io/rpl2-fiuba/rpl-3.0-worker:latest
         env:
         - name: QUEUE_URL
           value: "amqp://guest:guest@queue:5672"

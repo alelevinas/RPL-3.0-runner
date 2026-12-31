@@ -28,6 +28,9 @@ custom_runners = {
     "rust_1.88.0": RustRunner,
 }
 
+MAX_LOG = 9999  # characters of stdout and stderr that the result keeps
+# Of each run's output. An IO test expects at most 65,535 bytes, so a longer output is never correct.
+MAX_RUN_OUTPUT = 65_536
 STUDENT_OUTPUT_START_DELIMITER = "start_RUN"
 STUDENT_OUTPUT_END_DELIMITER = "end_RUN"
 SKIPPABLE_OUTPUTS_FROM_MAKEFILE_EXECUTION = ["assignment_main.py", "custom_IO_main.pyc", "./main", "./target/release/"]
@@ -125,8 +128,10 @@ def process(lang, test_mode, filename, cflags=""):
 
             my_stdout.seek(0)
             my_stderr.seek(0)
-            result_data["tests_execution_stdout"] = my_stdout.read(9999)
-            result_data["tests_execution_stderr"] = my_stderr.read(9999)
+            run_log = my_stdout.read()
+            # The static analysis goes last, in the room that is left.
+            result_data["tests_execution_stdout"] = (run_log + test_runner.lint_report)[:MAX_LOG]
+            result_data["tests_execution_stderr"] = my_stderr.read(MAX_LOG)
             sanitize_rust_stderr(lang, result_data)
             
             # Get criterion unit tests results
@@ -137,7 +142,9 @@ def process(lang, test_mode, filename, cflags=""):
                     unit_test_summary = UnitTestSuiteRunsSummaryDTO(**summary_data)
             
             result_data["unit_test_suite_result_summary"] = unit_test_summary
-            result_data["all_student_only_outputs_from_iotests_runs"] = parse_student_only_outputs_from_runs(result_data["tests_execution_stdout"])
+            result_data["all_student_only_outputs_from_iotests_runs"] = [
+                output[:MAX_RUN_OUTPUT] for output in parse_student_only_outputs_from_runs(run_log)
+            ]
             
             # Create the final DTO
             final_result = TestsExecutionLogDTO(**result_data)
