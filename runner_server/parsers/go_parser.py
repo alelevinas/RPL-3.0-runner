@@ -10,6 +10,7 @@ UNFINISHED_MESSAGE = (
     "por usar demasiada memoria o por llamar a os.Exit."
 )
 NOT_STARTED_MESSAGE = "El programa se cortó antes de empezar los tests."
+NO_TESTS_MESSAGE = "No se corrió ningún test."
 
 
 def parse(file):
@@ -45,10 +46,16 @@ def parse(file):
             test["messages"] = f"{UNFINISHED_MESSAGE}\n{message}".strip()
             message = ""
 
-    if not tests and not ended:
+    if tests and message and not ended:
+        # A panic: Go prints the test's result first, and then what happened.
+        failed = [test for test in tests if test["status"] == "FAILED"]
+        if failed:
+            failed[-1]["messages"] = f"{failed[-1]['messages'] or ''}{message}".strip()
+
+    if not tests:
         # Without this, "no test failed" counted as passed.
-        tests.append({"name": "Inicio del programa", "status": "ERROR",
-                      "messages": f"{NOT_STARTED_MESSAGE}\n{message}".strip()})
+        reason = NO_TESTS_MESSAGE if ended else NOT_STARTED_MESSAGE
+        tests.append({"name": "Inicio del programa", "status": "ERROR", "messages": f"{reason}\n{message}".strip()})
 
     def amount(status):
         return sum(test["status"] == status for test in tests)

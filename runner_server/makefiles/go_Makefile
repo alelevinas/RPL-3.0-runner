@@ -21,6 +21,6 @@ build_unit_test:
 	@rm ${ARCHIVOS}
 
 run_unit_test:
-	./main -test.v | python3 go_parser.py
+	./main -test.v 2>&1 | python3 go_parser.py
 
 .PHONY: main clean

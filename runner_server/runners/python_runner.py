@@ -1,8 +1,13 @@
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from runner import Runner
+
+# pylint reads the libraries that the code imports, and these are huge: with little CPU
+# it takes more than the 10 seconds it has. It gets an empty module in their place, and doesn't report on them.
+BIG_LIBRARIES = ("numpy", "pandas")
 
 class PythonRunner(Runner):
     def __init__(self, path, test_type, stdout=sys.stdout, stderr=sys.stderr):
@@ -25,7 +30,12 @@ class PythonRunner(Runner):
         with self.files_to_lint(".py") as (folder, names):
             if not names:
                 return
-            cmd = ["pylint", "--rcfile=/dev/null", "--disable=all", "--enable=E,W,R", "--exit-zero"] + names
+            for library in BIG_LIBRARIES:
+                module = Path(folder, f"{library}.py")
+                if not module.exists():  # a student's file can have that name
+                    module.write_text("def __getattr__(name): ...\n")
+            cmd = ["pylint", "--rcfile=/dev/null", f"--ignored-modules={','.join(BIG_LIBRARIES)}",
+                   "--disable=all", "--enable=E,W,R", "--exit-zero"] + names
             self.exec_cmd(("pylint", subprocess.Popen(
                 cmd,
                 cwd=folder,

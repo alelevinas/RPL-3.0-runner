@@ -219,8 +219,18 @@ class TestGoParser:
         assert (result["amount_passed"], result["amount_errored"]) == (0, 1)
 
     def test_no_tests(self):
+        # The API takes "no test failed" as passed, and a student's TestMain can skip them all.
         result = go_parser.parse(["testing: warning: no tests to run\n", "PASS\n"])
-        assert result["single_test_reports"] == []
+        assert (result["amount_passed"], result["amount_errored"]) == (0, 1)
+        assert "No se corrió ningún test" in result["single_test_reports"][0]["messages"]
+
+    def test_panic_message_goes_to_the_test_that_failed(self):
+        # Go prints the result before the panic.
+        lines = ["=== RUN   TestA\n", "--- PASS: TestA (0.00s)\n", "=== RUN   TestB\n", "--- FAIL: TestB (0.00s)\n",
+                 "panic: assignment to entry in nil map [recovered, repanicked]\n", "goroutine 7 [running]:\n"]
+        passed, failed = go_parser.parse(lines)["single_test_reports"]
+        assert passed["messages"] is None
+        assert "nil map" in failed["messages"]
 
 
 # ---------------------------------------------------------------------------
