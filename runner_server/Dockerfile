@@ -83,6 +83,9 @@ ENV PATH="/home/runner/.cargo/bin:${PATH}"
 RUN /home/runner/.cargo/bin/rustc --version
 RUN curl -LsSf https://get.nexte.st/0.9/linux | tar zxf - --no-same-owner -C ${CARGO_HOME}/bin
 
+COPY ["rust_run_test.rs", "/"]
+RUN rustc -O -o /rust_run_test /rust_run_test.rs && rm /rust_run_test.rs
+
 COPY ["nextest.toml", "/"]
 RUN mkdir -p /home/runner/.aux_config_cargo
 # NEEDED HERE TO AVOID PERMANENT UNDETECTABILITY OF RUST PROJECTS
@@ -101,6 +104,8 @@ COPY shared/ /shared/
 RUN chown root:root /home/runner /home/runner/.[!.]* && chmod 1777 /home/runner
 
 ENV PYTHONUNBUFFERED=TRUE
+# Lets server.py stop every process in the container (limits.py). Never set it anywhere else.
+ENV RPL_RUNNER_CONTAINER=1
 USER runner
 
 WORKDIR /home/runner

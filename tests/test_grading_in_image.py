@@ -23,6 +23,7 @@ def grade(tmp_path):
                 info = tarfile.TarInfo(name)
                 info.size = len(text.encode())
                 tar.addfile(info, io.BytesIO(text.encode()))
+        grade.path = path
         result = process(lang, mode, str(path), cflags)
         tests = (result["unit_test_suite_result_summary"] or {}).get("single_test_reports", [])
         return result, {test["name"]: test for test in tests}
@@ -93,3 +94,16 @@ RUST_TEST = "use student_package::*;\n#[test]\nfn uno() { assert_eq!(f(2), 4); }
 def test_rust_a_test_that_does_not_reach_its_end_fails(grade, code, uno, dos):
     _, tests = grade(RUST, {"src/lib.rs": f"pub fn f(x: i32) -> i32 {{ {code} }}\n", "tests/unit_test.rs": RUST_TEST})
     assert (tests["uno"]["status"], tests["dos"]["status"]) == (uno, dos)
+
+
+def test_rust_a_test_can_print_a_lot_and_leave_something_running(grade):
+    _, tests = grade(RUST, {"src/lib.rs": "pub fn f() {}\n", "tests/unit_test.rs": (
+        '#[test]\nfn uno() { let s = "&".repeat(1 << 20); for _ in 0..120 { println!("{}", s); } }\n'
+        '#[test]\nfn dos() { std::process::Command::new("sleep").arg("30").spawn().unwrap(); }\n')})
+    assert (tests["uno"]["status"], tests["dos"]["status"]) == ("PASSED", "PASSED")
+
+
+def test_the_uploaded_file_is_deleted(grade):
+    result, _ = grade("python_3.10", {"main.py": "", "assignment_main.py": "", "IO_test_0.txt": ""}, "IO")
+    assert result["tests_execution_result_status"] == "OK"
+    assert not os.path.exists(grade.path)

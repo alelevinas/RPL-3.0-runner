@@ -79,6 +79,7 @@ def process(lang, test_mode, filename, cflags=""):
         LOG.info(f"Extracting tarfile submission from {filename}")
         with tarfile.open(filename) as tar:
             tar.extractall(tmpdir)
+        os.remove(filename)  # the program only needs its own folder
 
         # Escribimos los logs, stdout y stderr en archivos temporarios para despues poder devolverlo
         # y que el usuario vea que paso en su corrida

@@ -73,3 +73,13 @@ def test_shared_memory_and_queues_are_deleted():
     assert how_many() == 3
     remove_ipc()
     assert how_many() == 0
+
+
+def test_shared_memory_that_cannot_be_deleted_is_not_an_error(monkeypatch):
+    def no_more_processes(*_, **__):
+        raise BlockingIOError(11, "Resource temporarily unavailable")
+
+    monkeypatch.setattr("leftovers.sys.platform", "linux")
+    monkeypatch.setattr("leftovers.os.getuid", lambda: 98989)
+    monkeypatch.setattr("leftovers.subprocess.run", no_more_processes)
+    remove_ipc()
