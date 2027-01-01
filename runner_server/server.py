@@ -13,24 +13,30 @@ ALLOWED_EXTENSIONS = {'tar'}
 
 app = Flask(__name__)
 
-limits.ALONE_IN_CONTAINER = os.getppid() == 1  # gunicorn's first process, as in the image
-if limits.ALONE_IN_CONTAINER:
-    limits.kill_started()  # what was running when gunicorn replaced the previous server
-
-def allowed_file(filename):
-    return '.' in filename and \
-           filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+# In the image, whose first process is gunicorn. Anywhere else, a program started in the background can also
+# have 1 as its parent, and then this would end everything that its user has open.
+limits.ALONE_IN_CONTAINER = os.environ.get("RPL_RUNNER_CONTAINER") == "1" and os.getppid() == 1
 
 def clean_up():
     """Leaves the server ready for the next submission."""
     nothing_left = limits.kill_started()
-    remove_leftovers()
-    remove_ipc()
+    try:
+        remove_leftovers()
+        remove_ipc()
+    except Exception:
+        app.logger.exception("Could not clean up")  # the submission that has just ended keeps its result
     if not nothing_left and limits.ALONE_IN_CONTAINER:
         # They would slow down or stop the next submissions. gunicorn sends this answer and ends, and
         # Kubernetes starts a clean container.
         app.logger.error("Some of the submission's processes are still running: restarting")
         os.kill(os.getppid(), signal.SIGTERM)
+
+if limits.ALONE_IN_CONTAINER:
+    clean_up()  # what was left when gunicorn replaced the previous server
+
+def allowed_file(filename):
+    return '.' in filename and \
+           filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 @app.route('/health')
 def health():

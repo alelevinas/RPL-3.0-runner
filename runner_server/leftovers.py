@@ -26,7 +26,12 @@ def remove_ipc():
     """Deletes this user's System V shared memory, queues and semaphores, which aren't in any folder."""
     if os.getuid() == 0 or not sys.platform.startswith("linux"):
         return
-    subprocess.run(["ipcrm", "--all"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    try:
+        subprocess.run(
+            ["ipcrm", "--all"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError) as e:  # no room for another process, for example
+        LOG.warning("Could not delete the shared memory: %s", e)
 
 
 def _clean(folder):

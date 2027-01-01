@@ -20,6 +20,7 @@ import tarfile
 import tempfile
 
 import pytest
+from pathlib import Path
 
 # conftest.py adds runner_server/ and its subdirs to sys.path
 from executor import process
@@ -141,7 +142,7 @@ class TestExecutorErrorPaths:
             assert result["tests_execution_result_status"] == STATUS_ERROR
             assert "unsupported_lang" in result["tests_execution_exit_message"]
         finally:
-            os.unlink(tar_path)
+            Path(tar_path).unlink(missing_ok=True)
 
     def test_empty_tar_does_not_raise(self, monkeypatch):
         """An empty submission tar should not crash the executor — it returns a result dict."""
@@ -154,7 +155,7 @@ class TestExecutorErrorPaths:
             result = process("python_3.10", "IO", tar_path)
             assert "tests_execution_result_status" in result
         finally:
-            os.unlink(tar_path)
+            Path(tar_path).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -175,7 +176,7 @@ class TestPythonIO:
             assert len(result["all_student_only_outputs_from_iotests_runs"]) == 1
             assert "10" in result["all_student_only_outputs_from_iotests_runs"][0]
         finally:
-            os.unlink(tar_path)
+            Path(tar_path).unlink(missing_ok=True)
 
     def test_syntax_error_returns_error_status(self, monkeypatch):
         _patch_python_generate(monkeypatch, "IO")
@@ -193,7 +194,7 @@ class TestPythonIO:
                 result = process("python_3.10", "IO", tar_path)
                 assert result["tests_execution_result_status"] in (STATUS_ERROR, "TIME_OUT")
             finally:
-                os.unlink(tar_path)
+                Path(tar_path).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -211,7 +212,7 @@ class TestPythonUnit:
             _build_tar(fixture_dir, tar_path)
             return process("python_3.10", "unit_test", tar_path)
         finally:
-            os.unlink(tar_path)
+            Path(tar_path).unlink(missing_ok=True)
 
     def test_passing_unit_tests(self, monkeypatch):
         with tempfile.TemporaryDirectory() as tmp:
@@ -260,7 +261,7 @@ class TestCIO:
             assert len(result["all_student_only_outputs_from_iotests_runs"]) == 1
             assert "10" in result["all_student_only_outputs_from_iotests_runs"][0]
         finally:
-            os.unlink(tar_path)
+            Path(tar_path).unlink(missing_ok=True)
 
     def test_compile_error_returns_error_status(self, monkeypatch):
         _patch_c_generate(monkeypatch)
@@ -279,7 +280,7 @@ class TestCIO:
                 assert result["tests_execution_result_status"] == STATUS_ERROR
                 assert result["tests_execution_stage"] == "BUILD"
             finally:
-                os.unlink(tar_path)
+                Path(tar_path).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +306,7 @@ class TestCUnit:
             if summary:
                 assert summary["amount_passed"] == 2
         finally:
-            os.unlink(tar_path)
+            Path(tar_path).unlink(missing_ok=True)
 
     @pytest.mark.parametrize("main_c", [
         "int add(int a, int b) { return a + b; }\n",
@@ -348,7 +349,7 @@ class TestCUnit:
                 if summary:
                     assert summary["amount_failed"] >= 1
             finally:
-                os.unlink(tar_path)
+                Path(tar_path).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -369,7 +370,7 @@ class TestGoIO:
             assert len(result["all_student_only_outputs_from_iotests_runs"]) == 1
             assert "10" in result["all_student_only_outputs_from_iotests_runs"][0]
         finally:
-            os.unlink(tar_path)
+            Path(tar_path).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -391,7 +392,7 @@ class TestGoUnit:
             if summary:
                 assert summary["amount_passed"] == 2
         finally:
-            os.unlink(tar_path)
+            Path(tar_path).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -414,7 +415,7 @@ class TestRustIO:
             result = process("rust_1.88.0", "IO", tar_path)
             assert result["tests_execution_result_status"] == STATUS_OK
         finally:
-            os.unlink(tar_path)
+            Path(tar_path).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -436,7 +437,7 @@ class TestRustUnit:
             if summary:
                 assert summary["amount_passed"] == 2
         finally:
-            os.unlink(tar_path)
+            Path(tar_path).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------

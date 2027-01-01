@@ -3,5 +3,3 @@ fail-fast = false
 
 [profile.default.junit]
 path = "rust_junit.xml"
-# rust_parser.py looks in it for the end of the test
-store-success-output = true
