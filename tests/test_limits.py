@@ -1,6 +1,7 @@
 """What stops a program that would take the runner down. The memory ones need Linux."""
 
 import io
+import os
 import subprocess
 import sys
 import time
@@ -121,6 +122,25 @@ def test_too_many_processes(runner):
     with pytest.raises(RunnerError, match="demasiados procesos"):
         runner.exec_cmd(start(runner, code, limited=True), 15)
     assert limits.in_use(-1)[0] == 0
+
+
+@linux
+@pytest.mark.parametrize("code", [
+    "while True: os.fork()",
+    "while True:\n    if os.fork() == 0: os.setpgid(0, 0)",  # each one in its own group
+])
+def test_processes_created_without_a_pause(runner, monkeypatch, code):
+    """Faster than they can be found and killed one by one."""
+    if os.path.isfile("/leftovers.py"):  # in the image, as server.py does
+        monkeypatch.setattr(limits, "ALONE_IN_CONTAINER", True)
+    elif "setpgid" in code:
+        pytest.skip("only inside the runner's image")
+    started = time.monotonic()
+    with pytest.raises(RunnerError, match="demasiados procesos"):
+        runner.exec_cmd(start(runner, "import os\nwhile True:\n    try:\n        " + code.replace("\n", "\n        ")
+                              + "\n    except OSError: pass", limited=True), 15)
+    assert limits.in_use(-1)[0] == 0
+    assert time.monotonic() - started < 30
 
 
 @pytest.mark.parametrize("message", ["fatal error: main.o: No space left on device",

@@ -22,6 +22,9 @@ MAX_FILE_SIZE = 100 * MB
 # container of the computer, so one program would make the others fail.
 MAX_PROCESSES = 100
 KILL_TIMEOUT = 10  # seconds
+# In the image, every process is gunicorn's first one (PID 1), this server or something a submission started.
+# server.py sets it: anywhere else, kill_started would end the programs of whoever runs the tests.
+ALONE_IN_CONTAINER = False
 PR_SET_CHILD_SUBREAPER = 36  # from <sys/prctl.h>
 MEMORY_LIMIT_FILES = [
     "/sys/fs/cgroup/memory.max",  # cgroup v2
@@ -106,20 +109,32 @@ def in_use(session_id):
     return len(pids), total
 
 
+def _kill_at_once(session_id):
+    """One signal for many processes. A program that never stops creating them (`for(;;)fork();`) makes them
+    faster than they can be found and killed one by one."""
+    try:
+        if ALONE_IN_CONTAINER:
+            os.kill(-1, signal.SIGKILL)  # every process except PID 1 and this one
+        elif session_id:
+            os.killpg(session_id, signal.SIGKILL)
+    except OSError:
+        pass  # there are none
+
+
 def kill_started(session_id=None):
-    """Kill everything the program started (or, without a session, everything this server did). A program can start processes while they're being killed, so
-    they are all stopped first, and look again until there are none."""
+    """Kill everything the program started (or, without a session, everything this server did). Returns
+    whether nothing is left."""
+    _kill_at_once(session_id)
     if not os.path.isdir("/proc"):
-        if session_id:
-            try:
-                os.killpg(session_id, signal.SIGKILL)
-            except OSError:
-                pass
-        return
+        return True
+    # What is left, for example in other sessions. A program can start processes while they're being killed,
+    # so they are all stopped first, and look again until there are none.
+    nothing_left = False
     deadline = time.monotonic() + KILL_TIMEOUT
     while time.monotonic() < deadline:
         pids = _started_pids(session_id)
         if not pids:
+            nothing_left = True
             break
         for sent in (signal.SIGSTOP, signal.SIGKILL):
             for pid in pids:
@@ -134,3 +149,4 @@ def kill_started(session_id=None):
             os.waitpid(pid, os.WNOHANG)
         except OSError:
             pass
+    return nothing_left

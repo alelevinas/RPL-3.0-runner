@@ -249,8 +249,8 @@ class TestRustParser:
             <?xml version="1.0" encoding="UTF-8"?>
             <testsuites>
                 <testsuite name="tests" tests="2">
-                    <testcase name="test_add" time="0.001"/>
-                    <testcase name="test_sub" time="0.001"/>
+                    <testcase name="test_add" time="0.001"><system-out>test result: ok. 1 passed</system-out></testcase>
+                    <testcase name="test_sub" time="0.001"><system-out>test result: ok. 1 passed</system-out></testcase>
                 </testsuite>
             </testsuites>
         """)
@@ -299,7 +299,7 @@ class TestRustParser:
             <?xml version="1.0" encoding="UTF-8"?>
             <testsuites>
                 <testsuite name="tests" tests="3">
-                    <testcase name="test_pass" time="0.001"/>
+                    <testcase name="test_pass" time="0.001"><system-out>test result: ok. 1 passed</system-out></testcase>
                     <testcase name="test_fail" time="0.001">
                         <failure message="fail">wrong</failure>
                     </testcase>
@@ -375,7 +375,7 @@ class TestCriterionParserEdgeCases:
         result = get_custom_unit_test_results_json(criterion_output)
         assert result["single_test_reports"][0]["messages"] == "line1;    line2"
 
-    def test_passed_test_messages_not_joined(self):
+    def test_passed_test_messages_are_text(self):
         criterion_output = json.dumps({
             "passed": 1, "failed": 0, "errored": 0,
             "test_suites": [{
@@ -385,7 +385,7 @@ class TestCriterionParserEdgeCases:
             }]
         })
         result = get_custom_unit_test_results_json(criterion_output)
-        assert result["single_test_reports"][0]["messages"] == []
+        assert result["single_test_reports"][0]["messages"] == ""  # the result doesn't accept a list
 
 
 # ---------------------------------------------------------------------------

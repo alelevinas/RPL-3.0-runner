@@ -68,6 +68,7 @@ def parse(file):
     }
 
 def main():
+    sys.stdin.reconfigure(errors="replace")  # a test can print anything
     result = parse(sys.stdin)
     with open("unit_test_results_output.json", "w") as of:
         of.write(json.dumps(result, indent=4))

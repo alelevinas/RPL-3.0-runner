@@ -6,11 +6,13 @@ by a submission, and is deleted when it ends."""
 import logging
 import os
 import stat
+import subprocess
+import sys
 
 LOG = logging.getLogger("RPL-3.0-leftovers")
 
 # Every folder of the image where the server's user can write.
-WRITABLE_FOLDERS = ["/home/runner", "/tmp", "/var/tmp", "/dev/shm", "/run/lock", "/go/cache"]
+WRITABLE_FOLDERS = ["/home/runner", "/tmp", "/var/tmp", "/dev/shm", "/dev/mqueue", "/run/lock", "/go/cache"]
 
 
 def remove_leftovers(folders=WRITABLE_FOLDERS):
@@ -18,6 +20,13 @@ def remove_leftovers(folders=WRITABLE_FOLDERS):
     if os.getuid() == 0:
         return 0  # everything would look like a leftover
     return sum(_clean(folder) for folder in folders if os.path.isdir(folder) and not os.path.islink(folder))
+
+
+def remove_ipc():
+    """Deletes this user's System V shared memory, queues and semaphores, which aren't in any folder."""
+    if os.getuid() == 0 or not sys.platform.startswith("linux"):
+        return
+    subprocess.run(["ipcrm", "--all"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
 def _clean(folder):

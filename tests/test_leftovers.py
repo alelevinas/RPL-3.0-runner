@@ -1,10 +1,11 @@
 """What a submission leaves behind doesn't reach the next one."""
 
 import os
+import subprocess
 
 import pytest
 
-from leftovers import WRITABLE_FOLDERS, remove_leftovers
+from leftovers import WRITABLE_FOLDERS, remove_ipc, remove_leftovers
 
 RUNNER_SERVER = os.path.join(os.path.dirname(__file__), "..", "runner_server")
 
@@ -60,5 +61,15 @@ def test_every_folder_that_can_be_written_is_cleaned():
         if os.access(folder, os.W_OK):
             writable.add(folder)
             folders[:] = []
-    writable -= {"/dev/mqueue"}
     assert writable <= set(WRITABLE_FOLDERS), writable - set(WRITABLE_FOLDERS)
+
+
+@pytest.mark.skipif(not os.path.isfile("/leftovers.py"), reason="only inside the runner's image")
+def test_shared_memory_and_queues_are_deleted():
+    def how_many():
+        return sum(len(open(f"/proc/sysvipc/{kind}").readlines()) - 1 for kind in ("shm", "msg", "sem"))
+
+    subprocess.run(["ipcmk", "--shmem", "4096", "--queue", "--semaphore", "1"], check=True, capture_output=True)
+    assert how_many() == 3
+    remove_ipc()
+    assert how_many() == 0
