@@ -40,7 +40,7 @@ RPL-3.0-runner/
 │   └── shared/            Pydantic DTOs + enums (synced from workspace shared/)
 └── tests/
     ├── test_executor.py, test_lint.py, test_receiver.py, test_prewarmer.py
-    ├── test_celery_app.py, test_limits.py, test_server.py, test_leftovers.py
+    ├── test_celery_app.py, test_limits.py, test_server.py, test_leftovers.py, test_grading_in_image.py
     ├── test_integration.py   Layer 2: executor.process() per language × test type
     └── fixtures/             Source code fixtures used by integration tests
 ```
@@ -60,7 +60,7 @@ computers they prove little. Run them inside the runner's image, as CI does:
 ```bash
 docker build --platform linux/amd64 -t rpl-runner ./runner_server
 docker run --rm --platform linux/amd64 --entrypoint bash -v "$PWD:/workspace:ro" -w /workspace rpl-runner \
-  -c "pip3 install -q --break-system-packages pytest pytest-mock && python3 -m pytest tests/test_integration.py tests/test_limits.py tests/test_leftovers.py -p no:cacheprovider"
+  -c "pip3 install -q --break-system-packages pytest pytest-mock && python3 -m pytest tests/test_integration.py tests/test_limits.py tests/test_leftovers.py tests/test_grading_in_image.py -p no:cacheprovider"
 ```
 
 All 51 should pass. To also try the queue, the worker and the APIs, use the workspace repo's `e2e/`

@@ -70,6 +70,7 @@ def main():
 
 def process(lang, test_mode, filename, cflags=""):
     os.environ["CFLAGS"] = cflags
+    os.environ["LDFLAGS"] = ""  # not the previous submission's
     if "-l" in cflags:
         os.environ["CFLAGS"] = " ".join([x if "-l" not in x else "" for x in cflags.split()])
         os.environ["LDFLAGS"] = " ".join([x if "-l" in x else "" for x in cflags.split()])
@@ -190,7 +191,8 @@ def get_unit_test_results(tmpdir, lang):
         )  # sanitizing string as criterion output can add weird characters
         if lang == "c_std11":
             return get_custom_unit_test_results_json(output)
-        return json.loads(output)
+        # A test can write half of an accented letter in its message, and the result has to be valid text.
+        return json.loads(json.dumps(json.loads(output), ensure_ascii=False).encode("utf-8", "replace"))
     except json.decoder.JSONDecodeError as e:
         LOG.exception(str(output).replace("\x03", ""))
         return None
@@ -208,7 +210,8 @@ def get_custom_unit_test_results_json(criterion_json):
     result["single_test_reports"] = parsed_json["test_suites"][0]["tests"]
 
     for i in range(len(result["single_test_reports"])):
-        if result["single_test_reports"][i]["status"] in ["FAILED", "ERRORED"]:
+        # Also in the skipped ones.
+        if isinstance(result["single_test_reports"][i].get("messages"), list):
             result["single_test_reports"][i]["messages"] = ";    ".join(
                 result["single_test_reports"][i]["messages"]
             )

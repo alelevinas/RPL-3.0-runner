@@ -3,6 +3,12 @@ import xml.etree.ElementTree as ET
 
 BACKTRACE_MSG = "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
 
+UNFINISHED_MESSAGE = "El programa se cortó antes de terminar este test. Suele pasar por llamar a std::process::exit."
+
+def text_of(element):
+    """What the test wrote, without what only matters to us."""
+    return (element.text or "").replace(BACKTRACE_MSG, "")
+
 def parse_junit(xml_file):
     tree = ET.parse(xml_file)
     root = tree.getroot()
@@ -20,15 +26,20 @@ def parse_junit(xml_file):
 
         if failure is not None:
             status = "FAILED"
-            messages = failure.text.replace(BACKTRACE_MSG, "").replace("thread ", "").replace("panicked at", "failed at")
+            messages = text_of(failure).replace("thread ", "").replace("panicked at", "failed at") or UNFINISHED_MESSAGE
             failed += 1
         elif error is not None:
             status = "ERROR"
-            messages = error.text.replace(BACKTRACE_MSG, "")
+            messages = text_of(error) or UNFINISHED_MESSAGE
             errored += 1
         elif skipped is not None:
             status = "SKIPPED"
-            messages = skipped.text.replace(BACKTRACE_MSG, "")
+            messages = text_of(skipped)
+        elif "test result: ok" not in (testcase.findtext('system-out') or ""):
+            # It ended well, but without reaching the end: exit(0) in the middle of the test.
+            status = "FAILED"
+            messages = UNFINISHED_MESSAGE
+            failed += 1
         else:
             passed += 1
 
